@@ -1,0 +1,247 @@
+'use client'
+
+import { useState, useEffect } from 'react'
+import Image from 'next/image'
+import { ShoppingCart, Star, Truck, Shield, RotateCcw, Package, Minus, Plus } from 'lucide-react'
+import toast from 'react-hot-toast'
+import { useCartStore } from '@/store/cart-store'
+import { useIsAuthenticated } from '@/store/auth-store'
+import { api } from '@/lib/api-client'
+import type { ProductDetail, ProductVariant } from '@/types/api'
+
+interface Props {
+  product: ProductDetail
+}
+
+export function ProductDetailClient({ product }: Props) {
+  const [selectedImageIndex, setSelectedImageIndex] = useState(0)
+  const [selectedVariant, setSelectedVariant] = useState<ProductVariant | null>(
+    product.variants.filter((v) => v.is_active)[0] ?? null,
+  )
+  const [quantity, setQuantity] = useState(1)
+  const [isAdding, setIsAdding] = useState(false)
+
+  const isAuthenticated = useIsAuthenticated()
+  const addItem = useCartStore((s) => s.addItem)
+
+  const images = product.images.sort((a, b) => a.sort_order - b.sort_order)
+  const activeImage = images[selectedImageIndex]
+
+  const basePrice = parseFloat(product.base_price)
+  const salePrice = product.sale_price ? parseFloat(product.sale_price) : null
+  const variantModifier = selectedVariant ? parseFloat(selectedVariant.price_modifier) : 0
+  const finalPrice = (salePrice ?? basePrice) + variantModifier
+  const isOnSale = salePrice !== null && salePrice < basePrice
+  const discount = isOnSale ? Math.round((1 - salePrice / basePrice) * 100) : 0
+  const rating = parseFloat(product.average_rating)
+
+  // Track view event on mount
+  useEffect(() => {
+    api.analytics.track('view', product.id).catch(() => {})
+  }, [product.id])
+
+  async function handleAddToCart() {
+    if (!isAuthenticated) {
+      toast.error('Please sign in to add items to your cart')
+      return
+    }
+    setIsAdding(true)
+    try {
+      await addItem(product.id, quantity, selectedVariant?.id)
+      toast.success('Added to cart!')
+    } catch (err: any) {
+      toast.error(err.message ?? 'Failed to add to cart')
+    } finally {
+      setIsAdding(false)
+    }
+  }
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-10 lg:gap-16">
+      {/* ── Image Gallery ────────────────────────────────────────── */}
+      <div className="space-y-3">
+        {/* Main image */}
+        <div className="relative aspect-square rounded-2xl overflow-hidden bg-gray-50 dark:bg-gray-900 border border-gray-100 dark:border-gray-800">
+          {activeImage ? (
+            <Image
+              src={activeImage.url}
+              alt={activeImage.alt_text ?? product.name}
+              fill
+              sizes="(max-width: 1024px) 100vw, 50vw"
+              className="object-cover"
+              priority
+            />
+          ) : (
+            <div className="absolute inset-0 flex items-center justify-center text-gray-300 dark:text-gray-700">
+              <Package className="w-24 h-24" />
+            </div>
+          )}
+          {isOnSale && (
+            <span className="absolute top-4 left-4 bg-red-500 text-white text-sm font-bold px-2 py-1 rounded-lg">
+              -{discount}% OFF
+            </span>
+          )}
+        </div>
+
+        {/* Thumbnails */}
+        {images.length > 1 && (
+          <div className="grid grid-cols-5 gap-2">
+            {images.map((img, i) => (
+              <button
+                key={img.id}
+                onClick={() => setSelectedImageIndex(i)}
+                className={`relative aspect-square rounded-lg overflow-hidden border-2 transition-all ${
+                  i === selectedImageIndex
+                    ? 'border-brand-500 ring-2 ring-brand-200 dark:ring-brand-800'
+                    : 'border-transparent hover:border-gray-200 dark:hover:border-gray-700'
+                }`}
+              >
+                <Image src={img.url} alt={img.alt_text ?? ''} fill className="object-cover" sizes="80px" />
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* ── Product Info ─────────────────────────────────────────── */}
+      <div className="flex flex-col gap-5">
+        {/* Name & rating */}
+        <div>
+          <h1 className="font-display text-3xl font-bold text-gray-900 dark:text-white leading-tight mb-2">
+            {product.name}
+          </h1>
+          {product.review_count > 0 && (
+            <div className="flex items-center gap-2">
+              <div className="flex">
+                {Array.from({ length: 5 }).map((_, i) => (
+                  <Star
+                    key={i}
+                    className={`w-4 h-4 ${
+                      i < Math.round(rating)
+                        ? 'fill-yellow-400 text-yellow-400'
+                        : 'text-gray-300 dark:text-gray-600'
+                    }`}
+                  />
+                ))}
+              </div>
+              <span className="text-sm text-gray-500 dark:text-gray-400">
+                {rating.toFixed(1)} ({product.review_count} reviews)
+              </span>
+            </div>
+          )}
+        </div>
+
+        {/* Price */}
+        <div className="flex items-baseline gap-3">
+          <span className="text-4xl font-bold text-gray-900 dark:text-white">
+            ${finalPrice.toFixed(2)}
+          </span>
+          {isOnSale && (
+            <span className="text-xl text-gray-400 line-through">${basePrice.toFixed(2)}</span>
+          )}
+          {isOnSale && (
+            <span className="text-sm font-semibold text-green-600 dark:text-green-400">
+              Save ${(basePrice - salePrice).toFixed(2)}
+            </span>
+          )}
+        </div>
+
+        {/* Short description */}
+        {product.short_description && (
+          <p className="text-gray-600 dark:text-gray-400 leading-relaxed">
+            {product.short_description}
+          </p>
+        )}
+
+        {/* Variants */}
+        {product.variants.filter((v) => v.is_active).length > 0 && (
+          <div>
+            <p className="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">Options</p>
+            <div className="flex flex-wrap gap-2">
+              {product.variants.filter((v) => v.is_active).map((variant) => (
+                <button
+                  key={variant.id}
+                  onClick={() => setSelectedVariant(variant)}
+                  className={`px-4 py-2 rounded-lg border text-sm font-medium transition-all ${
+                    selectedVariant?.id === variant.id
+                      ? 'border-brand-500 bg-brand-50 dark:bg-brand-950 text-brand-700 dark:text-brand-300'
+                      : 'border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:border-gray-300'
+                  } ${variant.stock_quantity === 0 ? 'opacity-40 cursor-not-allowed' : ''}`}
+                  disabled={variant.stock_quantity === 0}
+                >
+                  {variant.name}
+                  {variant.stock_quantity === 0 && ' (OOS)'}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Quantity + Add to Cart */}
+        <div className="flex gap-3">
+          {/* Quantity picker */}
+          <div className="flex items-center rounded-xl border border-gray-200 dark:border-gray-700 overflow-hidden">
+            <button
+              onClick={() => setQuantity(Math.max(1, quantity - 1))}
+              className="w-11 h-11 flex items-center justify-center hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors text-gray-600 dark:text-gray-400"
+            >
+              <Minus className="w-4 h-4" />
+            </button>
+            <span className="w-12 text-center text-sm font-semibold text-gray-900 dark:text-white">
+              {quantity}
+            </span>
+            <button
+              onClick={() => setQuantity(Math.min(99, quantity + 1))}
+              className="w-11 h-11 flex items-center justify-center hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors text-gray-600 dark:text-gray-400"
+            >
+              <Plus className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Add to cart button */}
+          <button
+            onClick={handleAddToCart}
+            disabled={isAdding}
+            className="flex-1 flex items-center justify-center gap-2 bg-brand-500 hover:bg-brand-600 disabled:bg-brand-300 text-white font-semibold py-3 px-6 rounded-xl transition-colors shadow-sm shadow-brand-200 dark:shadow-none"
+          >
+            <ShoppingCart className="w-5 h-5" />
+            {isAdding ? 'Adding…' : 'Add to Cart'}
+          </button>
+        </div>
+
+        {/* SKU */}
+        <p className="text-xs text-gray-400 dark:text-gray-500">SKU: {product.sku}</p>
+
+        {/* Trust badges */}
+        <div className="border-t border-gray-100 dark:border-gray-800 pt-5 grid grid-cols-3 gap-4">
+          {TRUST_BADGES.map(({ icon: Icon, title, desc }) => (
+            <div key={title} className="flex flex-col items-center text-center gap-1.5">
+              <div className="w-9 h-9 rounded-full bg-brand-50 dark:bg-brand-950 flex items-center justify-center">
+                <Icon className="w-4 h-4 text-brand-600 dark:text-brand-400" />
+              </div>
+              <p className="text-xs font-semibold text-gray-800 dark:text-gray-200">{title}</p>
+              <p className="text-xs text-gray-500 dark:text-gray-400 leading-tight">{desc}</p>
+            </div>
+          ))}
+        </div>
+
+        {/* Full description */}
+        {product.description && (
+          <div className="border-t border-gray-100 dark:border-gray-800 pt-5">
+            <h3 className="font-semibold text-gray-900 dark:text-white mb-2">Description</h3>
+            <div
+              className="text-sm text-gray-600 dark:text-gray-400 leading-relaxed prose prose-sm dark:prose-invert max-w-none"
+              dangerouslySetInnerHTML={{ __html: product.description }}
+            />
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+const TRUST_BADGES = [
+  { icon: Truck, title: 'Free Shipping', desc: 'On orders over $50' },
+  { icon: RotateCcw, title: '30-Day Returns', desc: 'Hassle-free policy' },
+  { icon: Shield, title: 'Secure Checkout', desc: 'SSL encrypted' },
+]

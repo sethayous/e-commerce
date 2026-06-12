@@ -1,0 +1,99 @@
+'use client'
+import { useEffect, useState } from 'react'
+import Link from 'next/link'
+import { useRouter } from 'next/navigation'
+import { api } from '@/lib/api-client'
+import { useIsAuthenticated, useUser } from '@/store/auth-store'
+import type { OrderResponse } from '@/types/api'
+import { Package, Clock, CheckCircle, XCircle, Truck, ShoppingBag, ArrowRight } from 'lucide-react'
+
+const STATUS_CONFIG: Record<string, { label: string; color: string; Icon: any }> = {
+  pending:    { label: 'Pending',    color: 'text-yellow-600 bg-yellow-50 dark:bg-yellow-900/20',   Icon: Clock },
+  confirmed:  { label: 'Confirmed',  color: 'text-blue-600   bg-blue-50   dark:bg-blue-900/20',    Icon: CheckCircle },
+  processing: { label: 'Processing', color: 'text-purple-600 bg-purple-50 dark:bg-purple-900/20',  Icon: Package },
+  shipped:    { label: 'Shipped',    color: 'text-orange-600 bg-orange-50 dark:bg-orange-900/20',  Icon: Truck },
+  delivered:  { label: 'Delivered',  color: 'text-green-600  bg-green-50  dark:bg-green-900/20',   Icon: CheckCircle },
+  cancelled:  { label: 'Cancelled',  color: 'text-red-600    bg-red-50    dark:bg-red-900/20',     Icon: XCircle },
+}
+
+export default function CustomerDashboardPage() {
+  const router = useRouter()
+  const isAuthenticated = useIsAuthenticated()
+  const user = useUser()
+  const [orders, setOrders] = useState<OrderResponse[]>([])
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    if (!isAuthenticated) { router.push('/auth/login'); return }
+    api.orders.list(1).then(r => setOrders(r.items)).catch(() => {}).finally(() => setLoading(false))
+  }, [isAuthenticated])
+
+  return (
+    <div className="max-w-4xl mx-auto px-4 py-8">
+      <div className="mb-8">
+        <h1 className="text-2xl font-bold text-gray-900 dark:text-white">My Orders</h1>
+        <p className="text-sm text-gray-500 mt-0.5">Welcome back, {user?.full_name?.split(' ')[0]}</p>
+      </div>
+
+      {/* Quick actions */}
+      <div className="grid grid-cols-2 gap-4 mb-8 sm:grid-cols-3">
+        {[
+          { href: '/products', label: 'Browse Products', icon: ShoppingBag, color: 'bg-orange-50 text-orange-600 dark:bg-orange-900/20 dark:text-orange-400' },
+          { href: '/deals',    label: 'View Deals 🔥',   icon: Package,     color: 'bg-red-50     text-red-600     dark:bg-red-900/20     dark:text-red-400'    },
+          { href: '/dashboard/profile', label: 'My Profile', icon: Package, color: 'bg-gray-50    text-gray-600    dark:bg-gray-800       dark:text-gray-400'   },
+        ].map(({ href, label, icon: Icon, color }) => (
+          <Link key={href} href={href} className={`flex items-center gap-3 p-4 rounded-xl border border-gray-100 dark:border-gray-800 hover:shadow-sm transition-shadow bg-white dark:bg-gray-900`}>
+            <div className={`p-2 rounded-lg ${color}`}><Icon className="w-4 h-4" /></div>
+            <span className="text-sm font-medium text-gray-700 dark:text-gray-300">{label}</span>
+            <ArrowRight className="w-3.5 h-3.5 text-gray-400 ml-auto" />
+          </Link>
+        ))}
+      </div>
+
+      {/* Orders list */}
+      <h2 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">Order History</h2>
+      {loading ? (
+        <div className="space-y-3">
+          {Array.from({length:3}).map((_,i) => <div key={i} className="h-24 rounded-xl bg-gray-100 dark:bg-gray-800 animate-pulse" />)}
+        </div>
+      ) : orders.length === 0 ? (
+        <div className="flex flex-col items-center justify-center py-16 gap-4 text-center bg-white dark:bg-gray-900 rounded-xl border border-gray-100 dark:border-gray-800">
+          <Package className="w-14 h-14 text-gray-200 dark:text-gray-700" />
+          <h3 className="font-semibold text-gray-900 dark:text-white">No orders yet</h3>
+          <p className="text-sm text-gray-500">When you place an order, it will appear here.</p>
+          <Link href="/products" className="mt-1 bg-orange-500 hover:bg-orange-600 text-white font-semibold px-6 py-2.5 rounded-xl text-sm transition-colors">
+            Start Shopping
+          </Link>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {orders.map(order => {
+            const cfg = STATUS_CONFIG[order.status] ?? STATUS_CONFIG.pending
+            const Icon = cfg.Icon
+            return (
+              <Link key={order.id} href={`/dashboard/orders/${order.id}`}
+                className="block bg-white dark:bg-gray-900 rounded-xl border border-gray-100 dark:border-gray-800 p-5 hover:shadow-sm hover:border-gray-200 dark:hover:border-gray-700 transition-all">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-3 mb-1">
+                      <span className="font-mono text-sm font-bold text-gray-900 dark:text-white">{order.order_number}</span>
+                      <span className={`inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full ${cfg.color}`}>
+                        <Icon className="w-3 h-3" />{cfg.label}
+                      </span>
+                    </div>
+                    <p className="text-xs text-gray-400">{new Date(order.created_at).toLocaleDateString('en-US',{weekday:'long',year:'numeric',month:'long',day:'numeric'})}</p>
+                    <p className="text-xs text-gray-500 mt-0.5">{order.items.length} item{order.items.length !== 1 ? 's' : ''}</p>
+                  </div>
+                  <div className="text-right flex-shrink-0">
+                    <p className="font-bold text-gray-900 dark:text-white">${parseFloat(order.total_amount).toFixed(2)}</p>
+                    <p className="text-xs text-orange-500 mt-1">View details →</p>
+                  </div>
+                </div>
+              </Link>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
