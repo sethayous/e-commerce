@@ -7,7 +7,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.models import Product
+from app.models.catalog.product import Product
 from app.repositories.base import BaseRepository
 
 
@@ -18,7 +18,7 @@ class ProductRepository(BaseRepository[Product]):
     async def get_by_slug(self, slug: str) -> Product | None:
         result = await self._db.execute(
             select(Product)
-            .where(Product.slug == slug, Product.is_active == True)
+            .where(Product.slug == slug, Product.is_active)
             .options(
                 selectinload(Product.images),
                 selectinload(Product.variants),
@@ -61,7 +61,7 @@ class ProductRepository(BaseRepository[Product]):
         Elasticsearch handles full-text search for production;
         this SQL fallback is used when ES is unavailable.
         """
-        filters = [Product.is_active == True]
+        filters = [Product.is_active]
 
         if query:
             filters.append(
@@ -104,7 +104,7 @@ class ProductRepository(BaseRepository[Product]):
     async def get_featured(self, limit: int = 10) -> list[Product]:
         result = await self._db.execute(
             select(Product)
-            .where(Product.is_featured == True, Product.is_active == True)
+            .where(Product.is_featured, Product.is_active)
             .options(selectinload(Product.images))
             .order_by(Product.view_count.desc())
             .limit(limit)

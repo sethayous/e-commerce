@@ -9,7 +9,7 @@ from sqlalchemy import UUID, Boolean, DateTime, Integer, Numeric, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database.session import Base
-from app.models.base import TimestampMixin
+from app.models.mixins.timestamp import TimestampMixin
 
 
 class Coupon(TimestampMixin, Base):

@@ -16,14 +16,15 @@ from __future__ import annotations
 import json
 import logging
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config.settings import settings
-from app.models import BehaviorEvent, EventType, Order, OrderStatus, Product
+from app.models.analytics.behavior_event import BehaviorEvent
+from app.models.enums.analytics import EventType
+from app.models.enums.order import OrderStatus
+from app.models.orders.order import Order
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +80,9 @@ class AnalyticsService:
                 func.coalesce(func.sum(Order.total_amount), 0).label("total_revenue"),
                 func.count(Order.id).label("order_count"),
             ).where(
-                Order.status.in_([OrderStatus.CONFIRMED, OrderStatus.SHIPPED, OrderStatus.DELIVERED]),
+                Order.status.in_(
+                    [OrderStatus.CONFIRMED, OrderStatus.SHIPPED, OrderStatus.DELIVERED]
+                ),
                 Order.created_at >= since,
             )
         )
@@ -178,11 +181,13 @@ class AnalyticsService:
                 func.count(BehaviorEvent.id).label("count"),
             )
             .where(
-                BehaviorEvent.event_type.in_([
-                    EventType.VIEW,
-                    EventType.ADD_TO_CART,
-                    EventType.PURCHASE,
-                ]),
+                BehaviorEvent.event_type.in_(
+                    [
+                        EventType.VIEW,
+                        EventType.ADD_TO_CART,
+                        EventType.PURCHASE,
+                    ]
+                ),
                 BehaviorEvent.created_at >= since,
             )
             .group_by(BehaviorEvent.event_type)
@@ -205,10 +210,14 @@ class AnalyticsService:
                 {
                     "name": "Purchase",
                     "count": purchases,
-                    "conversion_rate": round(purchases / views * 100, 2) if views else 0,
+                    "conversion_rate": round(purchases / views * 100, 2)
+                    if views
+                    else 0,
                 },
             ],
-            "cart_abandonment_rate": round((1 - purchases / atc) * 100, 2) if atc else 0,
+            "cart_abandonment_rate": round((1 - purchases / atc) * 100, 2)
+            if atc
+            else 0,
         }
 
         await self._cache_set(cache_key, funnel, ttl=300)
@@ -224,6 +233,7 @@ class AnalyticsService:
         since = datetime.now(UTC) - timedelta(days=days)
 
         from app.models import User
+
         new_users = await self._db.execute(
             select(func.count(User.id)).where(User.created_at >= since)
         )

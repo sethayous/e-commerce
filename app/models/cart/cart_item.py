@@ -1,49 +1,21 @@
 # ═════════════════════════════════════════════════════════════════════════════
-# CART & ORDERS
+# CART ITEM
 # ═════════════════════════════════════════════════════════════════════════════
 
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
 from decimal import Decimal
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import (
-    UUID,
-    DateTime,
-    ForeignKey,
-    Integer,
-    Numeric,
-    String,
-    UniqueConstraint,
-)
+from sqlalchemy import UUID, ForeignKey, Integer, Numeric, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database.session import Base
-from app.models.base import TimestampMixin
-from app.models.user import User
+from app.models.mixins.timestamp import TimestampMixin
 
-
-class Cart(TimestampMixin, Base):
-    __tablename__ = "carts"
-
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
-    )
-    user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), unique=True
-    )
-    session_id: Mapped[Optional[str]] = mapped_column(
-        String(255), unique=True, index=True
-    )  # guest carts
-    coupon_code: Mapped[Optional[str]] = mapped_column(String(50))
-    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
-
-    user: Mapped[Optional[User]] = relationship(back_populates="cart")
-    items: Mapped[list[CartItem]] = relationship(
-        back_populates="cart", cascade="all, delete-orphan"
-    )
+if TYPE_CHECKING:
+    from app.models.cart.cart import Cart
 
 
 class CartItem(TimestampMixin, Base):
@@ -69,4 +41,4 @@ class CartItem(TimestampMixin, Base):
         Numeric(12, 2), nullable=False
     )  # snapshot at add time
 
-    cart: Mapped[Cart] = relationship(back_populates="items")
+    cart: Mapped["Cart"] = relationship(back_populates="items")

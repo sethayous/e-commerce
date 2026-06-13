@@ -1,19 +1,21 @@
 # ═════════════════════════════════════════════════════════════════════════════
-# LOGISTICS
+# SHIPMENT
 # ═════════════════════════════════════════════════════════════════════════════
 
 from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 from sqlalchemy import UUID, DateTime, ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database.session import Base
-from app.models.base import TimestampMixin
-from app.models.order import Order
+from app.models.mixins.timestamp import TimestampMixin
+
+if TYPE_CHECKING:
+    from app.models.orders.order import Order
 
 
 class Shipment(TimestampMixin, Base):
@@ -34,4 +36,4 @@ class Shipment(TimestampMixin, Base):
     )
     delivered_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
 
-    order: Mapped[Order] = relationship(back_populates="shipment")
+    order: Mapped["Order"] = relationship(back_populates="shipment")

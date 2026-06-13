@@ -27,23 +27,23 @@ from app.core.exceptions.http import (
     NotFoundException,
     ValidationException,
 )
-from app.models import (
-    Cart,
-    CartItem,
-    Inventory,
-    Order,
-    OrderItem,
-    OrderStatus,
-    Product,
-)
-from app.schemas import CheckoutRequest, OrderResponse
+from app.models.cart.cart import Cart
+from app.models.cart.cart_item import CartItem
+from app.models.catalog.product import Product
+from app.models.enums.order import OrderStatus
+from app.models.inventory.inventory import Inventory
+from app.models.orders.order import Order
+from app.models.orders.order_item import OrderItem
+from app.schemas.order import CheckoutRequest
 from app.services.cart_service import CouponService
 
 
 def _generate_order_number() -> str:
     """Generate a human-readable order number: EC-YYYYMMDD-XXXX."""
     today = datetime.now(UTC).strftime("%Y%m%d")
-    suffix = "".join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(6))
+    suffix = "".join(
+        secrets.choice(string.ascii_uppercase + string.digits) for _ in range(6)
+    )
     return f"EC-{today}-{suffix}"
 
 
@@ -67,8 +67,14 @@ class OrderService:
 
         # 3. Compute pricing
         subtotal = sum(item["total"] for item in line_items)
-        discount = await self._apply_coupon(payload.coupon_code, subtotal) if payload.coupon_code else Decimal("0.00")
-        tax = self._calculate_tax(subtotal - discount, payload.shipping_address.get("country", "US"))
+        discount = (
+            await self._apply_coupon(payload.coupon_code, subtotal)
+            if payload.coupon_code
+            else Decimal("0.00")
+        )
+        tax = self._calculate_tax(
+            subtotal - discount, payload.shipping_address.get("country", "US")
+        )
         shipping = self._calculate_shipping(line_items, payload.shipping_address)
         total = subtotal - discount + tax + shipping
 
@@ -113,9 +119,12 @@ class OrderService:
         # 7. Development mode: auto-confirm payment so users can test the full flow
         # In production remove this block and integrate real payment gateway
         from app.core.config.settings import settings
+
         if settings.APP_ENV in ("development", "test"):
-            from app.models import Payment, PaymentProvider, PaymentStatus
             import uuid as _uuid
+
+            from app.models import Payment, PaymentProvider, PaymentStatus
+
             payment = Payment(
                 order_id=order.id,
                 provider=PaymentProvider.STRIPE,
@@ -160,7 +169,9 @@ class OrderService:
             select(Cart)
             .where(Cart.user_id == user_id)
             .options(
-                selectinload(Cart.items).selectinload(CartItem.product).selectinload(Product.inventory)
+                selectinload(Cart.items)
+                .selectinload(CartItem.product)
+                .selectinload(Product.inventory)
             )
         )
         return result.scalar_one_or_none()
@@ -184,20 +195,23 @@ class OrderService:
                 update(Inventory)
                 .where(Inventory.product_id == product.id)
                 .values(
-                    quantity_available=Inventory.quantity_available - cart_item.quantity,
+                    quantity_available=Inventory.quantity_available
+                    - cart_item.quantity,
                     quantity_reserved=Inventory.quantity_reserved + cart_item.quantity,
                 )
             )
 
             unit_price = product.sale_price or product.base_price
-            line_items.append({
-                "product_id": product.id,
-                "product_name": product.name,
-                "sku": product.sku,
-                "quantity": cart_item.quantity,
-                "unit_price": unit_price,
-                "total": unit_price * cart_item.quantity,
-            })
+            line_items.append(
+                {
+                    "product_id": product.id,
+                    "product_name": product.name,
+                    "sku": product.sku,
+                    "quantity": cart_item.quantity,
+                    "unit_price": unit_price,
+                    "total": unit_price * cart_item.quantity,
+                }
+            )
 
         return line_items
 
@@ -235,7 +249,11 @@ class OrderService:
 
     def _dispatch_post_checkout_tasks(self, order: Order) -> None:
         """Fire-and-forget Celery tasks after successful checkout."""
-        from app.workers.tasks import send_order_confirmation_email, track_purchase_event
+        from app.workers.tasks import (
+            send_order_confirmation_email,
+            track_purchase_event,
+        )
+
         send_order_confirmation_email.delay(str(order.id))
         track_purchase_event.delay(str(order.id))
 

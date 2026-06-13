@@ -35,7 +35,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database.session import get_db
 from app.core.exceptions.http import NotFoundException
 from app.core.security.dependencies import VendorUser
-from app.models import Inventory, Order, OrderItem, OrderStatus, Product
+from app.models.catalog.product import Product
+from app.models.enums.order import OrderStatus
+from app.models.inventory.inventory import Inventory
+from app.models.orders.order import Order
+from app.models.orders.order_item import OrderItem
 
 router = APIRouter(prefix="/vendor", tags=["Vendor"])
 
@@ -55,37 +59,56 @@ async def vendor_dashboard(
     month_start = today.replace(day=1)
 
     # Compute revenue for two time windows (today and current month)
-    today_rev  = await _vendor_revenue(db, vendor_id, datetime.combine(today,       datetime.min.time()).replace(tzinfo=UTC))
-    month_rev  = await _vendor_revenue(db, vendor_id, datetime.combine(month_start, datetime.min.time()).replace(tzinfo=UTC))
+    today_rev = await _vendor_revenue(
+        db, vendor_id, datetime.combine(today, datetime.min.time()).replace(tzinfo=UTC)
+    )
+    month_rev = await _vendor_revenue(
+        db,
+        vendor_id,
+        datetime.combine(month_start, datetime.min.time()).replace(tzinfo=UTC),
+    )
 
     # Count orders in different states
     total_orders = await _count_vendor_orders(db, vendor_id)
-    completed    = await _count_vendor_orders(db, vendor_id, OrderStatus.DELIVERED)
-    ongoing      = await _count_vendor_orders(db, vendor_id, [
-        OrderStatus.CONFIRMED, OrderStatus.PROCESSING, OrderStatus.SHIPPED
-    ])
-    pending      = await _count_vendor_orders(db, vendor_id, OrderStatus.PENDING)
+    completed = await _count_vendor_orders(db, vendor_id, OrderStatus.DELIVERED)
+    ongoing = await _count_vendor_orders(
+        db,
+        vendor_id,
+        [OrderStatus.CONFIRMED, OrderStatus.PROCESSING, OrderStatus.SHIPPED],
+    )
+    pending = await _count_vendor_orders(db, vendor_id, OrderStatus.PENDING)
 
     # Product and stock stats
-    product_count = await db.scalar(
-        select(func.count(Product.id)).where(
-            Product.vendor_id == vendor_id, Product.is_active == True
+    product_count = (
+        await db.scalar(
+            select(func.count(Product.id)).where(
+                Product.vendor_id == vendor_id, Product.is_active == True
+            )
         )
-    ) or 0
+        or 0
+    )
 
     # Count products whose available stock is at or below the reorder threshold
-    low_stock = await db.scalar(
-        select(func.count(Inventory.id))
-        .join(Product, Product.id == Inventory.product_id)
-        .where(
-            Product.vendor_id == vendor_id,
-            Inventory.quantity_available <= Inventory.reorder_point,
+    low_stock = (
+        await db.scalar(
+            select(func.count(Inventory.id))
+            .join(Product, Product.id == Inventory.product_id)
+            .where(
+                Product.vendor_id == vendor_id,
+                Inventory.quantity_available <= Inventory.reorder_point,
+            )
         )
-    ) or 0
+        or 0
+    )
 
     return {
-        "revenue":  {"today": float(today_rev), "this_month": float(month_rev)},
-        "orders":   {"total": total_orders, "completed": completed, "ongoing": ongoing, "pending": pending},
+        "revenue": {"today": float(today_rev), "this_month": float(month_rev)},
+        "orders": {
+            "total": total_orders,
+            "completed": completed,
+            "ongoing": ongoing,
+            "pending": pending,
+        },
         "products": {"total": product_count, "low_stock": low_stock},
     }
 
@@ -104,7 +127,7 @@ async def daily_revenue(
     on the frontend if needed).  Revenue only counts non-cancelled orders.
     """
     vendor_id = current_user.id
-    since     = datetime.now(UTC) - timedelta(days=days)
+    since = datetime.now(UTC) - timedelta(days=days)
 
     result = await db.execute(
         text("""
@@ -116,25 +139,33 @@ async def daily_revenue(
             JOIN orders  o ON o.id  = oi.order_id
             JOIN products p ON p.id = oi.product_id
             WHERE p.vendor_id = :vendor_id
-              AND o.status NOT IN ('cancelled', 'refunded')
+              AND o.status NOT IN ('CANCELLED', 'REFUNDED')
               AND o.created_at >= :since
             GROUP BY 1
             ORDER BY 1
         """),
         {"vendor_id": str(vendor_id), "since": since},
     )
-    return [{"date": str(r.day.date()), "orders": int(r.orders), "revenue": float(r.revenue)}
-            for r in result.all()]
+    return [
+        {
+            "date": str(r.day.date()),
+            "orders": int(r.orders),
+            "revenue": float(r.revenue),
+        }
+        for r in result.all()
+    ]
 
 
-@router.get("/revenue/monthly", summary="Monthly revenue for bar chart (last 12 months)")
+@router.get(
+    "/revenue/monthly", summary="Monthly revenue for bar chart (last 12 months)"
+)
 async def monthly_revenue(
     current_user: VendorUser,
     db: AsyncSession = Depends(get_db),
 ) -> list[dict]:
     """Returns one record per calendar month, most-recent 12 months only."""
     vendor_id = current_user.id
-    since     = datetime.now(UTC) - timedelta(days=365)
+    since = datetime.now(UTC) - timedelta(days=365)
 
     result = await db.execute(
         text("""
@@ -146,15 +177,21 @@ async def monthly_revenue(
             JOIN orders  o ON o.id  = oi.order_id
             JOIN products p ON p.id = oi.product_id
             WHERE p.vendor_id = :vendor_id
-              AND o.status NOT IN ('cancelled', 'refunded')
+              AND o.status NOT IN ('CANCELLED', 'REFUNDED')
               AND o.created_at >= :since
             GROUP BY 1
             ORDER BY 1
         """),
         {"vendor_id": str(vendor_id), "since": since},
     )
-    return [{"month": str(r.month.date())[:7], "orders": int(r.orders), "revenue": float(r.revenue)}
-            for r in result.all()]
+    return [
+        {
+            "month": str(r.month.date())[:7],
+            "orders": int(r.orders),
+            "revenue": float(r.revenue),
+        }
+        for r in result.all()
+    ]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -189,34 +226,38 @@ async def vendor_orders(
         base_filter.append(Order.status == status)
 
     # Total count for pagination metadata
-    count = await db.scalar(
-        select(func.count(Order.id)).where(*base_filter)
-    ) or 0
+    count = await db.scalar(select(func.count(Order.id)).where(*base_filter)) or 0
 
     result = await db.execute(
-        select(Order).where(*base_filter)
+        select(Order)
+        .where(*base_filter)
         .order_by(Order.created_at.desc())
-        .offset((page - 1) * page_size).limit(page_size)
+        .offset((page - 1) * page_size)
+        .limit(page_size)
     )
     orders = result.scalars().all()
 
     return {
         "items": [
             {
-                "id":               str(o.id),
-                "order_number":     o.order_number,
-                "status":           o.status,
-                "total_amount":     float(o.total_amount),
-                "created_at":       o.created_at.isoformat(),
+                "id": str(o.id),
+                "order_number": o.order_number,
+                "status": o.status,
+                "total_amount": float(o.total_amount),
+                "created_at": o.created_at.isoformat(),
                 "shipping_address": o.shipping_address,
             }
             for o in orders
         ],
-        "total": count, "page": page, "page_size": page_size,
+        "total": count,
+        "page": page,
+        "page_size": page_size,
     }
 
 
-@router.get("/orders/summary", summary="Order status counts for the status breakdown pills")
+@router.get(
+    "/orders/summary", summary="Order status counts for the status breakdown pills"
+)
 async def orders_summary(
     current_user: VendorUser,
     db: AsyncSession = Depends(get_db),
@@ -224,12 +265,12 @@ async def orders_summary(
     """Returns a dict like {pending: 3, confirmed: 5, ...} for the status pills."""
     v = current_user.id
     return {
-        "pending":    await _count_vendor_orders(db, v, OrderStatus.PENDING),
-        "confirmed":  await _count_vendor_orders(db, v, OrderStatus.CONFIRMED),
+        "pending": await _count_vendor_orders(db, v, OrderStatus.PENDING),
+        "confirmed": await _count_vendor_orders(db, v, OrderStatus.CONFIRMED),
         "processing": await _count_vendor_orders(db, v, OrderStatus.PROCESSING),
-        "shipped":    await _count_vendor_orders(db, v, OrderStatus.SHIPPED),
-        "delivered":  await _count_vendor_orders(db, v, OrderStatus.DELIVERED),
-        "cancelled":  await _count_vendor_orders(db, v, OrderStatus.CANCELLED),
+        "shipped": await _count_vendor_orders(db, v, OrderStatus.SHIPPED),
+        "delivered": await _count_vendor_orders(db, v, OrderStatus.DELIVERED),
+        "cancelled": await _count_vendor_orders(db, v, OrderStatus.CANCELLED),
     }
 
 
@@ -263,39 +304,49 @@ async def vendor_products(
             Product.name.ilike(f"%{search}%") | Product.sku.ilike(f"%{search}%")
         )
 
-    count = await db.scalar(
-        select(func.count(Product.id)).where(
-            Product.vendor_id == vendor_id, Product.is_active == True,
-            *([Product.name.ilike(f"%{search}%")] if search else []),
+    count = (
+        await db.scalar(
+            select(func.count(Product.id)).where(
+                Product.vendor_id == vendor_id,
+                Product.is_active == True,
+                *([Product.name.ilike(f"%{search}%")] if search else []),
+            )
         )
-    ) or 0
+        or 0
+    )
 
     result = await db.execute(
         stmt.order_by(Product.created_at.desc())
-        .offset((page - 1) * page_size).limit(page_size)
+        .offset((page - 1) * page_size)
+        .limit(page_size)
     )
 
     items = []
     for product, inv in result.all():
-        items.append({
-            "id":             str(product.id),
-            "name":           product.name,
-            "slug":           product.slug,
-            "sku":            product.sku,
-            "base_price":     float(product.base_price),
-            "sale_price":     float(product.sale_price) if product.sale_price else None,
-            "is_active":      product.is_active,
-            "is_featured":    product.is_featured,
-            "stock":          inv.quantity_available if inv else 0,
-            "average_rating": float(product.average_rating),
-            "review_count":   product.review_count,
-            "view_count":     product.view_count,
-        })
+        items.append(
+            {
+                "id": str(product.id),
+                "name": product.name,
+                "slug": product.slug,
+                "sku": product.sku,
+                "base_price": float(product.base_price),
+                "sale_price": float(product.sale_price) if product.sale_price else None,
+                "is_active": product.is_active,
+                "is_featured": product.is_featured,
+                "stock": inv.quantity_available if inv else 0,
+                "average_rating": float(product.average_rating),
+                "review_count": product.review_count,
+                "view_count": product.view_count,
+            }
+        )
 
     return {"items": items, "total": count, "page": page, "page_size": page_size}
 
 
-@router.get("/products/{product_id}", summary="Get a single vendor product by UUID (used by edit page)")
+@router.get(
+    "/products/{product_id}",
+    summary="Get a single vendor product by UUID (used by edit page)",
+)
 async def get_vendor_product(
     product_id: UUID,
     current_user: VendorUser,
@@ -312,6 +363,7 @@ async def get_vendor_product(
     """
     # Build the filter — admins bypass the vendor ownership check
     from app.models import UserRole
+
     filters = [Product.id == product_id]
     if current_user.role == UserRole.VENDOR:
         # Only add vendor filter for non-admin users
@@ -328,20 +380,20 @@ async def get_vendor_product(
 
     product, inv = row
     return {
-        "id":               str(product.id),
-        "name":             product.name,
-        "slug":             product.slug,
-        "sku":              product.sku,
-        "description":      product.description,
-        "short_description":product.short_description,
-        "base_price":       float(product.base_price),
-        "sale_price":       float(product.sale_price) if product.sale_price else None,
-        "is_active":        product.is_active,
-        "is_featured":      product.is_featured,
-        "stock":            inv.quantity_available if inv else 0,
-        "category_id":      str(product.category_id),
-        "average_rating":   float(product.average_rating),
-        "review_count":     product.review_count,
+        "id": str(product.id),
+        "name": product.name,
+        "slug": product.slug,
+        "sku": product.sku,
+        "description": product.description,
+        "short_description": product.short_description,
+        "base_price": float(product.base_price),
+        "sale_price": float(product.sale_price) if product.sale_price else None,
+        "is_active": product.is_active,
+        "is_featured": product.is_featured,
+        "stock": inv.quantity_available if inv else 0,
+        "category_id": str(product.category_id),
+        "average_rating": float(product.average_rating),
+        "review_count": product.review_count,
     }
 
 
@@ -360,7 +412,7 @@ async def export_report(
     block the server.
     """
     vendor_id = current_user.id
-    since     = datetime.now(UTC) - timedelta(days=days)
+    since = datetime.now(UTC) - timedelta(days=days)
 
     result = await db.execute(
         text("""
@@ -378,12 +430,31 @@ async def export_report(
 
     output = io.StringIO()
     writer = csv.writer(output)
-    writer.writerow(["Order Number", "Date", "Status", "Product", "SKU",
-                     "Qty", "Unit Price", "Total"])
+    writer.writerow(
+        [
+            "Order Number",
+            "Date",
+            "Status",
+            "Product",
+            "SKU",
+            "Qty",
+            "Unit Price",
+            "Total",
+        ]
+    )
     for r in rows:
-        writer.writerow([r.order_number, r.order_date, r.status,
-                         r.product_name, r.sku, r.quantity,
-                         f"{r.unit_price:.2f}", f"{r.total_price:.2f}"])
+        writer.writerow(
+            [
+                r.order_number,
+                r.order_date,
+                r.status,
+                r.product_name,
+                r.sku,
+                r.quantity,
+                f"{r.unit_price:.2f}",
+                f"{r.total_price:.2f}",
+            ]
+        )
 
     filename = f"vendor_report_{datetime.now(UTC).strftime('%Y%m%d')}_{days}days.csv"
     return StreamingResponse(
@@ -397,7 +468,10 @@ async def export_report(
 # PRIVATE HELPER FUNCTIONS
 # ─────────────────────────────────────────────────────────────────────────────
 
-async def _vendor_revenue(db: AsyncSession, vendor_id: UUID, since: datetime) -> Decimal:
+
+async def _vendor_revenue(
+    db: AsyncSession, vendor_id: UUID, since: datetime
+) -> Decimal:
     """
     Sum of order_items.total_price for all non-cancelled orders placed after
     `since` that contain at least one product belonging to this vendor.
@@ -434,9 +508,7 @@ async def _count_vendor_orders(
     )
 
     # Step 2: count matching orders
-    base = select(func.count(Order.id)).where(
-        Order.id.in_(select(subq.c.order_id))
-    )
+    base = select(func.count(Order.id)).where(Order.id.in_(select(subq.c.order_id)))
     if isinstance(status, list):
         base = base.where(Order.status.in_(status))
     elif status is not None:

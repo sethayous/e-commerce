@@ -19,7 +19,6 @@ import abc
 import logging
 from dataclasses import dataclass, field
 from decimal import Decimal
-from enum import StrEnum
 from uuid import UUID
 
 import stripe
@@ -27,22 +26,25 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config.settings import settings
 from app.core.exceptions.http import PaymentException
-from app.models import Order, Payment, PaymentProvider, PaymentStatus
+from app.models.enums.payment import PaymentProvider, PaymentStatus
+from app.models.orders.order import Order
+from app.models.payments.payment import Payment
 
 logger = logging.getLogger(__name__)
 
 
 # ── Value objects ─────────────────────────────────────────────────────────────
 
+
 @dataclass(frozen=True)
 class ChargeRequest:
     order_id: UUID
-    amount: Decimal         # in the currency's major unit (USD dollars, not cents)
-    currency: str           # ISO 4217: USD, EUR, KHR …
+    amount: Decimal  # in the currency's major unit (USD dollars, not cents)
+    currency: str  # ISO 4217: USD, EUR, KHR …
     description: str
     customer_email: str
     metadata: dict = field(default_factory=dict)
-    payment_method_token: str | None = None   # e.g. Stripe PaymentMethod ID
+    payment_method_token: str | None = None  # e.g. Stripe PaymentMethod ID
 
 
 @dataclass(frozen=True)
@@ -59,11 +61,12 @@ class ChargeResult:
 @dataclass(frozen=True)
 class RefundRequest:
     provider_payment_id: str
-    amount: Decimal | None = None   # None = full refund
+    amount: Decimal | None = None  # None = full refund
     reason: str = "requested_by_customer"
 
 
 # ── Abstract gateway ──────────────────────────────────────────────────────────
+
 
 class PaymentGateway(abc.ABC):
     """Common interface every payment provider must implement."""
@@ -89,6 +92,7 @@ class PaymentGateway(abc.ABC):
 
 
 # ── Stripe implementation ────────────────────────────────────────────────────
+
 
 class StripeGateway(PaymentGateway):
     def __init__(self) -> None:
@@ -130,7 +134,10 @@ class StripeGateway(PaymentGateway):
 
     async def refund(self, request: RefundRequest) -> ChargeResult:
         try:
-            params: dict = {"payment_intent": request.provider_payment_id, "reason": request.reason}
+            params: dict = {
+                "payment_intent": request.provider_payment_id,
+                "reason": request.reason,
+            }
             if request.amount is not None:
                 params["amount"] = int(request.amount * 100)
 
@@ -158,6 +165,7 @@ class StripeGateway(PaymentGateway):
 
 # ── PayPal implementation (stub – integrate paypalrestsdk or paypalhttp) ─────
 
+
 class PayPalGateway(PaymentGateway):
     async def charge(self, request: ChargeRequest) -> ChargeResult:
         # TODO: Implement PayPal Orders API v2
@@ -173,6 +181,7 @@ class PayPalGateway(PaymentGateway):
 
 
 # ── ABA PayWay (Cambodia) ─────────────────────────────────────────────────────
+
 
 class ABAPayWayGateway(PaymentGateway):
     """
@@ -220,6 +229,7 @@ def get_gateway(provider: str) -> PaymentGateway:
 
 
 # ── Payment service ────────────────────────────────────────────────────────────
+
 
 class PaymentService:
     """
@@ -298,7 +308,7 @@ class PaymentService:
             provider_payment_id=payment.provider_payment_id,
             amount=amount,
         )
-        result = await gateway.refund(refund_req)
+        await gateway.refund(refund_req)
 
         refunded = amount or payment.amount
         payment.refunded_amount += refunded
@@ -312,7 +322,9 @@ class PaymentService:
 
         return payment
 
-    async def handle_webhook(self, provider: str, payload: bytes, signature: str) -> dict:
+    async def handle_webhook(
+        self, provider: str, payload: bytes, signature: str
+    ) -> dict:
         """
         Validate and process a gateway webhook event.
         Called from the payments webhook endpoint.
@@ -322,6 +334,7 @@ class PaymentService:
 
         # Dispatch Celery task for async processing (keeps webhook response fast)
         from app.workers.tasks import process_payment_webhook
+
         process_payment_webhook.delay(provider, event)
 
         return {"received": True, "event_type": event.get("type")}

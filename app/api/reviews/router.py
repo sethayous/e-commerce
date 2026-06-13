@@ -16,17 +16,17 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database.session import get_db
-from app.core.exceptions.http import NotFoundException
 from app.core.security.dependencies import AdminUser, CurrentUser
 from app.services.review_service import ReviewService
 
 router = APIRouter(prefix="/reviews", tags=["Reviews"])
 
 
+from datetime import datetime
+from typing import Optional
+
 # ── Pydantic schemas (inline for brevity — move to schemas/ in production) ─────
 from pydantic import BaseModel, Field
-from typing import Optional
-from datetime import datetime
 
 
 class ReviewCreate(BaseModel):
@@ -51,6 +51,7 @@ class ReviewResponse(BaseModel):
 
 
 # ── Product-scoped review endpoints (mounted on products router too) ───────────
+
 
 async def list_product_reviews(
     product_id: UUID,
@@ -86,6 +87,7 @@ async def create_product_review(
 
 
 # ── Standalone review endpoints ────────────────────────────────────────────────
+
 
 @router.post(
     "/{review_id}/helpful",

@@ -29,8 +29,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database.session import get_db
-from app.core.security.dependencies import get_current_user
-from app.models import ChatbotConversation
+from app.models.analytics.chatbot_conversation import ChatbotConversation
 
 logger = logging.getLogger(__name__)
 
@@ -68,10 +67,13 @@ def _generate_reply(message: str) -> str:
 
 # ── REST endpoints ────────────────────────────────────────────────────────────
 
+
 @router.post("/message", summary="Send a message and receive a chatbot reply")
 async def send_message(
     message: str,
-    session_id: Optional[str] = Query(default=None, description="Omit to start a new conversation"),
+    session_id: Optional[str] = Query(
+        default=None, description="Omit to start a new conversation"
+    ),
     current_user=Depends(lambda: None),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
@@ -148,7 +150,8 @@ async def rate_conversation(
     rating: int,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    from app.core.exceptions.http import ValidationException, NotFoundException
+    from app.core.exceptions.http import NotFoundException, ValidationException
+
     if not 1 <= rating <= 5:
         raise ValidationException("Rating must be between 1 and 5")
 
@@ -164,10 +167,15 @@ async def rate_conversation(
     db.add(conv)
     await db.flush()
 
-    return {"session_id": session_id, "rating": rating, "message": "Thank you for your feedback!"}
+    return {
+        "session_id": session_id,
+        "rating": rating,
+        "message": "Thank you for your feedback!",
+    }
 
 
 # ── WebSocket handler ─────────────────────────────────────────────────────────
+
 
 class ConnectionManager:
     """Manages active WebSocket connections (single-server; use Redis pub/sub for multi-node)."""
@@ -215,7 +223,9 @@ async def chatbot_ws(
             try:
                 frame = json.loads(raw)
             except json.JSONDecodeError:
-                await manager.send(session_id, {"type": "error", "message": "Invalid JSON"})
+                await manager.send(
+                    session_id, {"type": "error", "message": "Invalid JSON"}
+                )
                 continue
 
             if frame.get("type") != "message":

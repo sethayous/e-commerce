@@ -6,13 +6,15 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 from sqlalchemy import UUID, Boolean, DateTime, ForeignKey, String, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database.session import Base
-from app.models.user import User
+
+if TYPE_CHECKING:
+    from app.models.auth.user import User
 
 
 class RefreshToken(Base):
@@ -37,4 +39,4 @@ class RefreshToken(Base):
     user_agent: Mapped[Optional[str]] = mapped_column(String(500))
     ip_address: Mapped[Optional[str]] = mapped_column(String(45))
 
-    user: Mapped[User] = relationship(back_populates="refresh_tokens")
+    user: Mapped["User"] = relationship(back_populates="refresh_tokens")

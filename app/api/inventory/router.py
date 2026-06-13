@@ -8,19 +8,18 @@ GET  /api/v1/inventory/alerts               – low-stock alerts (admin)
 GET  /api/v1/inventory/                     – paginated inventory list (admin)
 """
 
-from decimal import Decimal
 from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from app.core.database.session import get_db
 from app.core.exceptions.http import NotFoundException, ValidationException
 from app.core.security.dependencies import AdminUser, VendorUser
-from app.models import Inventory, Product
+from app.models.catalog.product import Product
+from app.models.inventory.inventory import Inventory
 from app.services.product_service import ProductService
 
 router = APIRouter(prefix="/inventory", tags=["Inventory"])
@@ -166,9 +165,7 @@ async def list_inventory(
         stmt = stmt.where(Inventory.quantity_available <= Inventory.reorder_point)
 
     stmt = stmt.order_by(Inventory.quantity_available.asc())
-    result = await db.execute(
-        stmt.offset((page - 1) * page_size).limit(page_size)
-    )
+    result = await db.execute(stmt.offset((page - 1) * page_size).limit(page_size))
     rows = result.all()
 
     items = [

@@ -13,6 +13,7 @@ from typing import Any
 from uuid import UUID
 
 from jose import JWTError, jwt
+from pwdlib import PasswordHash
 
 from app.core.config.settings import settings
 from app.core.exceptions.http import UnauthorizedException
@@ -20,30 +21,23 @@ from app.core.exceptions.http import UnauthorizedException
 # ── Password hashing ──────────────────────────────────────────────────────────
 # Try bcrypt first (available in Docker/Linux). Fall back to argon2 for
 # local Windows dev where bcrypt wheels may not be available on Python 3.14.
-try:
-    from passlib.context import CryptContext
 
-    _pwd_context = CryptContext(
-        schemes=["bcrypt"],
-        deprecated="auto",
-        bcrypt__rounds=settings.BCRYPT_ROUNDS,
+
+password_hash = PasswordHash.recommended()
+
+
+def hash_password(password: str) -> str:
+    return password_hash.hash(password)
+
+
+def verify_password(
+    password: str,
+    hashed: str,
+) -> bool:
+    return password_hash.verify(
+        password,
+        hashed,
     )
-    _HASH_BACKEND = "bcrypt"
-except Exception:
-    from passlib.context import CryptContext
-
-    _pwd_context = CryptContext(schemes=["argon2"], deprecated="auto")
-    _HASH_BACKEND = "argon2"
-
-
-def hash_password(plain: str) -> str:
-    """Hash a plain-text password. Uses bcrypt in production, argon2 as fallback."""
-    return _pwd_context.hash(plain)
-
-
-def verify_password(plain: str, hashed: str) -> bool:
-    """Verify a plain-text password against its hash."""
-    return _pwd_context.verify(plain, hashed)
 
 
 # ── Token types ───────────────────────────────────────────────────────────────

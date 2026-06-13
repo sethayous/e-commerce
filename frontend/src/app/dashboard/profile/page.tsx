@@ -1,93 +1,144 @@
-'use client'
+"use client";
 
-import { useEffect, useState } from 'react'
-import { useRouter } from 'next/navigation'
-import { useForm } from 'react-hook-form'
-import { zodResolver } from '@hookform/resolvers/zod'
-import { z } from 'zod'
-import toast from 'react-hot-toast'
-import { useAuthStore, useUser, useIsAuthenticated } from '@/store/auth-store'
-import { api } from '@/lib/api-client'
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
+import toast from "react-hot-toast";
 import {
-  User, Mail, Phone, Lock, Shield, CheckCircle, AlertCircle
-} from 'lucide-react'
+  useAuthStore,
+  useUser,
+  useIsAuthenticated,
+} from "@/src/store/auth-store";
+import { api } from "@/src/lib/api-client";
+import {
+  User,
+  Mail,
+  Phone,
+  Lock,
+  Shield,
+  CheckCircle,
+  AlertCircle,
+} from "lucide-react";
 
 const profileSchema = z.object({
-  full_name: z.string().min(2, 'Name must be at least 2 characters'),
+  full_name: z.string().min(2, "Name must be at least 2 characters"),
   phone: z.string().optional(),
-})
+});
 
-type ProfileForm = z.infer<typeof profileSchema>
+type ProfileForm = z.infer<typeof profileSchema>;
 
 export default function ProfilePage() {
-  const router = useRouter()
-  const isAuthenticated = useIsAuthenticated()
-  const user = useUser()
-  const [saving, setSaving] = useState(false)
+  const router = useRouter();
+  const isAuthenticated = useIsAuthenticated();
+  const user = useUser();
+  const [saving, setSaving] = useState(false);
 
-  const { register, handleSubmit, reset, formState: { errors, isDirty } } = useForm<ProfileForm>({
+  const {
+    register,
+    handleSubmit,
+    reset,
+    formState: { errors, isDirty },
+  } = useForm<ProfileForm>({
     resolver: zodResolver(profileSchema),
-    defaultValues: { full_name: user?.full_name ?? '', phone: user?.phone ?? '' },
-  })
+    defaultValues: {
+      full_name: user?.full_name ?? "",
+      phone: user?.phone ?? "",
+    },
+  });
 
   useEffect(() => {
-    if (!isAuthenticated) { router.push('/auth/login'); return }
-    if (user) reset({ full_name: user.full_name, phone: user.phone ?? '' })
-  }, [isAuthenticated, user])
+    if (!isAuthenticated) {
+      router.push("/auth/login");
+      return;
+    }
+    if (user) reset({ full_name: user.full_name, phone: user.phone ?? "" });
+  }, [isAuthenticated, user]);
 
   async function onSubmit(data: ProfileForm) {
-    setSaving(true)
+    setSaving(true);
     try {
-      await api.auth.me() // trigger a fetch to keep session alive
-      toast.success('Profile updated successfully')
+      await api.auth.me(); // trigger a fetch to keep session alive
+      toast.success("Profile updated successfully");
     } catch (e: any) {
-      toast.error(e.message ?? 'Failed to update profile')
+      toast.error(e.message ?? "Failed to update profile");
     } finally {
-      setSaving(false)
+      setSaving(false);
     }
   }
 
-  if (!user) return null
+  if (!user) return null;
 
   return (
     <div className="max-w-2xl mx-auto px-4 py-8 space-y-8">
       <div>
-        <h1 className="font-display text-2xl font-bold text-gray-900 dark:text-white">Account Settings</h1>
-        <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">Manage your profile and account preferences</p>
+        <h1 className="font-display text-2xl font-bold text-gray-900 dark:text-white">
+          Account Settings
+        </h1>
+        <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
+          Manage your profile and account preferences
+        </p>
       </div>
 
       {/* ── Profile info ─────────────────────────────────────────── */}
       <div className="bg-white dark:bg-gray-900 rounded-xl border border-gray-100 dark:border-gray-800 p-6">
         <h2 className="font-semibold text-gray-900 dark:text-white mb-5 flex items-center gap-2">
-          <User className="w-4 h-4 text-brand-500" />Personal Information
+          <User className="w-4 h-4 text-brand-500" />
+          Personal Information
         </h2>
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Full Name</label>
-              <input {...register('full_name')}
-                className="w-full px-3 py-2.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-brand-500" />
-              {errors.full_name && <p className="text-xs text-red-500 mt-1">{errors.full_name.message}</p>}
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Full Name
+              </label>
+              <input
+                {...register("full_name")}
+                className="w-full px-3 py-2.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
+              />
+              {errors.full_name && (
+                <p className="text-xs text-red-500 mt-1">
+                  {errors.full_name.message}
+                </p>
+              )}
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Phone</label>
-              <input {...register('phone')} type="tel" placeholder="+1 555 000 0000"
-                className="w-full px-3 py-2.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-brand-500" />
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                Phone
+              </label>
+              <input
+                {...register("phone")}
+                type="tel"
+                placeholder="+1 555 000 0000"
+                className="w-full px-3 py-2.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
+              />
             </div>
           </div>
           <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Email</label>
+            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+              Email
+            </label>
             <div className="relative">
-              <input value={user.email} readOnly
-                className="w-full px-3 py-2.5 pr-10 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/50 text-gray-500 dark:text-gray-400 text-sm cursor-not-allowed" />
+              <input
+                value={user.email}
+                readOnly
+                aria-label="Email Address"
+                className="w-full px-3 py-2.5 pr-10 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/50 text-gray-500 dark:text-gray-400 text-sm cursor-not-allowed"
+              />
               <Mail className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
             </div>
-            <p className="text-xs text-gray-400 mt-1">Email cannot be changed. Contact support if needed.</p>
+            <p className="text-xs text-gray-400 mt-1">
+              Email cannot be changed. Contact support if needed.
+            </p>
           </div>
           <div className="flex justify-end">
-            <button type="submit" disabled={saving || !isDirty}
-              className="bg-brand-500 hover:bg-brand-600 disabled:opacity-50 text-white font-semibold px-6 py-2.5 rounded-xl transition-colors text-sm">
-              {saving ? 'Saving…' : 'Save Changes'}
+            <button
+              type="submit"
+              disabled={saving || !isDirty}
+              className="bg-brand-500 hover:bg-brand-600 disabled:opacity-50 text-white font-semibold px-6 py-2.5 rounded-xl transition-colors text-sm"
+            >
+              {saving ? "Saving…" : "Save Changes"}
             </button>
           </div>
         </form>
@@ -96,28 +147,35 @@ export default function ProfilePage() {
       {/* ── Account status ────────────────────────────────────────── */}
       <div className="bg-white dark:bg-gray-900 rounded-xl border border-gray-100 dark:border-gray-800 p-6">
         <h2 className="font-semibold text-gray-900 dark:text-white mb-5 flex items-center gap-2">
-          <Shield className="w-4 h-4 text-brand-500" />Account Status
+          <Shield className="w-4 h-4 text-brand-500" />
+          Account Status
         </h2>
         <div className="space-y-3">
           <div className="flex items-center justify-between py-3 border-b border-gray-50 dark:border-gray-800">
             <div className="flex items-center gap-3">
               <Mail className="w-4 h-4 text-gray-400" />
-              <span className="text-sm text-gray-700 dark:text-gray-300">Email verified</span>
+              <span className="text-sm text-gray-700 dark:text-gray-300">
+                Email verified
+              </span>
             </div>
             {user.is_email_verified ? (
               <span className="flex items-center gap-1 text-xs font-semibold text-green-600 bg-green-50 dark:bg-green-900/20 px-2 py-1 rounded-full">
-                <CheckCircle className="w-3 h-3" />Verified
+                <CheckCircle className="w-3 h-3" />
+                Verified
               </span>
             ) : (
               <span className="flex items-center gap-1 text-xs font-semibold text-yellow-600 bg-yellow-50 dark:bg-yellow-900/20 px-2 py-1 rounded-full">
-                <AlertCircle className="w-3 h-3" />Pending
+                <AlertCircle className="w-3 h-3" />
+                Pending
               </span>
             )}
           </div>
           <div className="flex items-center justify-between py-3 border-b border-gray-50 dark:border-gray-800">
             <div className="flex items-center gap-3">
               <Shield className="w-4 h-4 text-gray-400" />
-              <span className="text-sm text-gray-700 dark:text-gray-300">Account role</span>
+              <span className="text-sm text-gray-700 dark:text-gray-300">
+                Account role
+              </span>
             </div>
             <span className="text-xs font-semibold text-brand-600 bg-brand-50 dark:bg-brand-900/20 px-2 py-1 rounded-full capitalize">
               {user.role}
@@ -126,10 +184,15 @@ export default function ProfilePage() {
           <div className="flex items-center justify-between py-3">
             <div className="flex items-center gap-3">
               <User className="w-4 h-4 text-gray-400" />
-              <span className="text-sm text-gray-700 dark:text-gray-300">Member since</span>
+              <span className="text-sm text-gray-700 dark:text-gray-300">
+                Member since
+              </span>
             </div>
             <span className="text-sm text-gray-500 dark:text-gray-400">
-              {new Date(user.created_at).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
+              {new Date(user.created_at).toLocaleDateString("en-US", {
+                month: "long",
+                year: "numeric",
+              })}
             </span>
           </div>
         </div>
@@ -137,17 +200,24 @@ export default function ProfilePage() {
 
       {/* ── Danger zone ───────────────────────────────────────────── */}
       <div className="bg-white dark:bg-gray-900 rounded-xl border border-red-100 dark:border-red-900/30 p-6">
-        <h2 className="font-semibold text-red-600 dark:text-red-400 mb-1">Danger Zone</h2>
+        <h2 className="font-semibold text-red-600 dark:text-red-400 mb-1">
+          Danger Zone
+        </h2>
         <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">
-          Once you delete your account, there is no going back. All your data will be permanently removed.
+          Once you delete your account, there is no going back. All your data
+          will be permanently removed.
         </p>
         <button
-          onClick={() => toast.error('Please contact support at support@example.com to delete your account.')}
+          onClick={() =>
+            toast.error(
+              "Please contact support at support@example.com to delete your account.",
+            )
+          }
           className="text-sm font-medium text-red-600 dark:text-red-400 border border-red-200 dark:border-red-800 hover:bg-red-50 dark:hover:bg-red-950/20 px-4 py-2 rounded-lg transition-colors"
         >
           Delete Account
         </button>
       </div>
     </div>
-  )
+  );
 }

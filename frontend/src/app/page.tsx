@@ -1,35 +1,38 @@
-import type { Metadata } from 'next'
-import Link from 'next/link'
-import { api } from '@/lib/api-client'
-import { ProductCard } from '@/components/features/product-card'
-import { CategoryGrid } from '@/components/features/category-grid'
-import { HeroSection } from '@/components/features/hero-section'
+import type { Metadata } from "next";
+import Link from "next/link";
+import { api } from "@/src/lib/api-client";
+import { ProductCard } from "@/src/components/features/product-card";
+import { CategoryGrid } from "@/src/components/features/category-grid";
+import { HeroSection } from "@/src/components/features/hero-section";
 
 export const metadata: Metadata = {
-  title: 'Smart E-Commerce – AI-Powered Shopping',
-}
+  title: "Smart E-Commerce – AI-Powered Shopping",
+};
 
-export const revalidate = 60
+export const revalidate = 60;
 
 async function getFeaturedProducts() {
   try {
-    const result = await api.products.list({ is_featured: true, page_size: 8 })
-    return result.items
+    const result = await api.products.list({ is_featured: true, page_size: 8 });
+    return result.items;
   } catch {
-    return []
+    return [];
   }
 }
 
 async function getCategories() {
-  try { return await api.categories.list() }
-  catch { return [] }
+  try {
+    return await api.categories.list();
+  } catch {
+    return [];
+  }
 }
 
 export default async function HomePage() {
   const [featuredProducts, categories] = await Promise.all([
     getFeaturedProducts(),
     getCategories(),
-  ])
+  ]);
 
   return (
     <div>
@@ -39,10 +42,17 @@ export default async function HomePage() {
       <section className="py-16 px-4 max-w-7xl mx-auto">
         <div className="flex items-end justify-between mb-8">
           <div>
-            <p className="text-orange-600 font-semibold text-sm uppercase tracking-widest mb-1">Explore</p>
-            <h2 className="text-3xl font-bold text-gray-900 dark:text-white">Shop by Category</h2>
+            <p className="text-orange-600 font-semibold text-sm uppercase tracking-widest mb-1">
+              Explore
+            </p>
+            <h2 className="text-3xl font-bold text-gray-900 dark:text-white">
+              Shop by Category
+            </h2>
           </div>
-          <Link href="/products" className="text-sm font-medium text-orange-600 hover:text-orange-700">
+          <Link
+            href="/products"
+            className="text-sm font-medium text-orange-600 hover:text-orange-700"
+          >
             View all →
           </Link>
         </div>
@@ -53,23 +63,39 @@ export default async function HomePage() {
       <section className="py-16 px-4 max-w-7xl mx-auto">
         <div className="flex items-end justify-between mb-8">
           <div>
-            <p className="text-orange-600 font-semibold text-sm uppercase tracking-widest mb-1">Curated</p>
-            <h2 className="text-3xl font-bold text-gray-900 dark:text-white">Featured Products</h2>
+            <p className="text-orange-600 font-semibold text-sm uppercase tracking-widest mb-1">
+              Curated
+            </p>
+            <h2 className="text-3xl font-bold text-gray-900 dark:text-white">
+              Featured Products
+            </h2>
           </div>
-          <Link href="/products?is_featured=true" className="text-sm font-medium text-orange-600 hover:text-orange-700">
+          <Link
+            href="/products?is_featured=true"
+            className="text-sm font-medium text-orange-600 hover:text-orange-700"
+          >
             See more →
           </Link>
         </div>
         {featuredProducts.length > 0 ? (
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
             {featuredProducts.map((product, i) => (
-              <ProductCard key={product.id} product={product} priority={i < 4} />
+              <ProductCard
+                key={product.id}
+                product={product}
+                priority={i < 4}
+              />
             ))}
           </div>
         ) : (
           <div className="text-center py-12 text-gray-400">
             <p className="text-4xl mb-3">🛍️</p>
-            <p className="text-sm">No featured products yet — <Link href="/products" className="text-orange-600">browse all products</Link></p>
+            <p className="text-sm">
+              No featured products yet —{" "}
+              <Link href="/products" className="text-orange-600">
+                browse all products
+              </Link>
+            </p>
           </div>
         )}
       </section>
@@ -78,21 +104,34 @@ export default async function HomePage() {
       <section className="py-16 bg-gray-50 dark:bg-gray-900">
         <div className="max-w-7xl mx-auto px-4 grid grid-cols-2 gap-8 md:grid-cols-4">
           {[
-            { icon: '🚚', title: 'Free Shipping', desc: 'On orders over $50' },
-            { icon: '🔒', title: 'Secure Payment', desc: 'Stripe, PayPal, ABA Pay' },
-            { icon: '↩️', title: '30-Day Returns', desc: 'Hassle-free policy' },
-            { icon: '💬', title: '24/7 Support',  desc: 'AI chat + human agents' },
+            { icon: "🚚", title: "Free Shipping", desc: "On orders over $50" },
+            {
+              icon: "🔒",
+              title: "Secure Payment",
+              desc: "Stripe, ABA Pay, KHQR",
+            },
+            { icon: "↩️", title: "30-Day Returns", desc: "Hassle-free policy" },
+            {
+              icon: "💬",
+              title: "24/7 Support",
+              desc: "AI chat + human agents",
+            },
           ].map(({ icon, title, desc }) => (
-            <div key={title} className="flex flex-col items-center text-center gap-3">
+            <div
+              key={title}
+              className="flex flex-col items-center text-center gap-3"
+            >
               <div className="w-12 h-12 rounded-full bg-orange-100 dark:bg-orange-900/30 flex items-center justify-center text-xl">
                 {icon}
               </div>
-              <h3 className="font-semibold text-gray-900 dark:text-white text-sm">{title}</h3>
+              <h3 className="font-semibold text-gray-900 dark:text-white text-sm">
+                {title}
+              </h3>
               <p className="text-xs text-gray-500 dark:text-gray-400">{desc}</p>
             </div>
           ))}
         </div>
       </section>
     </div>
-  )
+  );
 }

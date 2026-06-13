@@ -13,14 +13,17 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.core.exceptions.http import ConflictException, NotFoundException, ValidationException
-from app.models import Cart, CartItem, Coupon, Product
-from app.schemas import CartItemRequest
-
+from app.core.exceptions.http import NotFoundException, ValidationException
+from app.models.cart.cart import Cart
+from app.models.cart.cart_item import CartItem
+from app.models.catalog.product import Product
+from app.models.marketing.coupon import Coupon
+from app.schemas.cart import CartItemRequest
 
 # ══════════════════════════════════════════════════════════════════════════════
 # Cart Service
 # ══════════════════════════════════════════════════════════════════════════════
+
 
 class CartService:
     def __init__(self, db: AsyncSession) -> None:
@@ -90,7 +93,7 @@ class CartService:
         # Validate product exists and is in stock
         prod_result = await self._db.execute(
             select(Product)
-            .where(Product.id == payload.product_id, Product.is_active == True)
+            .where(Product.id == payload.product_id, Product.is_active)
             .options(selectinload(Product.inventory))
         )
         product = prod_result.scalar_one_or_none()
@@ -101,6 +104,7 @@ class CartService:
         available = inventory.quantity_available if inventory else 0
         if available < payload.quantity:
             from app.core.exceptions.http import InsufficientStockException
+
             raise InsufficientStockException(product.name, available)
 
         # Upsert: if product already in cart, increment quantity
@@ -145,7 +149,9 @@ class CartService:
         await self._db.delete(item)
         await self._db.flush()
 
-    async def update_item_quantity(self, user_id: UUID, item_id: UUID, quantity: int) -> CartItem:
+    async def update_item_quantity(
+        self, user_id: UUID, item_id: UUID, quantity: int
+    ) -> CartItem:
         result = await self._db.execute(
             select(CartItem)
             .join(Cart)
@@ -178,6 +184,7 @@ class CartService:
 # Coupon Service
 # ══════════════════════════════════════════════════════════════════════════════
 
+
 class CouponService:
     def __init__(self, db: AsyncSession) -> None:
         self._db = db
@@ -185,7 +192,7 @@ class CouponService:
     async def get_valid_coupon(self, code: str) -> Coupon:
         """Fetch and validate a coupon by code."""
         result = await self._db.execute(
-            select(Coupon).where(Coupon.code == code.upper(), Coupon.is_active == True)
+            select(Coupon).where(Coupon.code == code.upper(), Coupon.is_active)
         )
         coupon = result.scalar_one_or_none()
 
@@ -196,7 +203,9 @@ class CouponService:
             raise ValidationException(f"Coupon code '{code}' has expired")
 
         if coupon.max_uses is not None and coupon.current_uses >= coupon.max_uses:
-            raise ValidationException(f"Coupon code '{code}' has reached its usage limit")
+            raise ValidationException(
+                f"Coupon code '{code}' has reached its usage limit"
+            )
 
         return coupon
 
@@ -217,7 +226,9 @@ class CouponService:
             )
 
         if coupon.discount_type == "percentage":
-            discount = (subtotal * coupon.discount_value / 100).quantize(Decimal("0.01"))
+            discount = (subtotal * coupon.discount_value / 100).quantize(
+                Decimal("0.01")
+            )
         else:  # fixed
             discount = min(coupon.discount_value, subtotal)
 
@@ -226,6 +237,7 @@ class CouponService:
     async def increment_usage(self, code: str) -> None:
         """Increment usage count after successful checkout. Called by OrderService."""
         from sqlalchemy import update
+
         await self._db.execute(
             update(Coupon)
             .where(Coupon.code == code.upper())

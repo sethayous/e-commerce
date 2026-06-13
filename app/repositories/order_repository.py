@@ -8,7 +8,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.models import Order, OrderStatus
+from app.models.enums.order import OrderStatus
+from app.models.orders.order import Order
 from app.repositories.base import BaseRepository
 
 
