@@ -113,7 +113,7 @@ export default function AdminDashboardPage() {
         fetch(`${BASE}/admin/reports/stores?days=30`, { headers: hdr() }).then(
           (r) => r.json(),
         ),
-        fetch(`${BASE}/admin/vendors?page=1&page_size=100`, {
+        fetch(`${BASE}/admin/vendors?page_size=100`, {
           headers: hdr(),
         }).then((r) => r.json()),
       ]);

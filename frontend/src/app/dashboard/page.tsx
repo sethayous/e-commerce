@@ -188,7 +188,7 @@ export default function CustomerDashboardPage() {
                       {order.items.length !== 1 ? "s" : ""}
                     </p>
                   </div>
-                  <div className="text-right flex-shrink-0">
+                  <div className="text-right shrink-0">
                     <p className="font-bold text-gray-900 dark:text-white">
                       ${parseFloat(order.total_amount).toFixed(2)}
                     </p>

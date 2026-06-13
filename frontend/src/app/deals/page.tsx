@@ -65,7 +65,7 @@ export default async function DealsPage() {
         ].map(({ code, label, desc, color }) => (
           <div
             key={code}
-            className={`bg-gradient-to-r ${color} rounded-2xl p-5 text-white flex items-center justify-between`}
+            className={`bg-linear-to-r ${color} rounded-2xl p-5 text-white flex items-center justify-between`}
           >
             <div>
               <p className="font-bold text-2xl">{label}</p>

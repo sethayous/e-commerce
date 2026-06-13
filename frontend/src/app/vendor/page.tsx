@@ -470,7 +470,7 @@ export default function VendorDashboardPage() {
                       key={p.id}
                       className="hover:bg-gray-50 dark:hover:bg-gray-800/30"
                     >
-                      <td className="px-4 py-3 max-w-[180px]">
+                      <td className="px-4 py-3 max-w-45">
                         <p className="font-medium text-gray-900 dark:text-white truncate">
                           {p.name}
                         </p>

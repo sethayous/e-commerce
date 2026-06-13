@@ -111,7 +111,7 @@ export default function OrderDetailPage() {
       {/* ── Success banner ─────────────────────────────────────────── */}
       {justPlaced && (
         <div className="bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-xl p-4 flex items-start gap-3">
-          <CheckCircle className="w-5 h-5 text-green-500 mt-0.5 flex-shrink-0" />
+          <CheckCircle className="w-5 h-5 text-green-500 mt-0.5 shrink-0" />
           <div>
             <p className="font-semibold text-green-800 dark:text-green-300">
               Order placed successfully!
@@ -225,7 +225,7 @@ export default function OrderDetailPage() {
           <div className="space-y-4 divide-y divide-gray-50 dark:divide-gray-800">
             {order.items.map((item) => (
               <div key={item.id} className="flex gap-4 pt-4 first:pt-0">
-                <div className="w-16 h-16 rounded-lg bg-gray-100 dark:bg-gray-800 flex items-center justify-center text-2xl flex-shrink-0">
+                <div className="w-16 h-16 rounded-lg bg-gray-100 dark:bg-gray-800 flex items-center justify-center text-2xl shrink-0">
                   📦
                 </div>
                 <div className="flex-1 min-w-0">

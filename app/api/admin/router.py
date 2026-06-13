@@ -17,7 +17,11 @@ from app.core.database.session import get_db
 from app.core.exceptions.http import ConflictException, NotFoundException
 from app.core.security.dependencies import AdminUser
 from app.core.security.tokens import hash_password
-from app.models import Order, OrderStatus, Product, User, UserRole
+from app.models.auth.user import User
+from app.models.catalog.product import Product
+from app.models.enums.order import OrderStatus
+from app.models.enums.user import UserRole
+from app.models.orders.order import Order
 from app.schemas.user import UserResponse
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
@@ -97,6 +101,8 @@ async def list_vendors(
         .limit(page_size)
     )
     vendors = result.scalars().all()
+    print("TOTAL VENDORS:", total)
+    print("VENDORS FOUND:", len(vendors))
     return {
         "items": [UserResponse.model_validate(v) for v in vendors],
         "total": total or 0,
@@ -148,9 +154,9 @@ async def all_stores_report(
             LEFT JOIN products p  ON p.vendor_id = u.id AND p.is_active = true
             LEFT JOIN order_items oi ON oi.product_id = p.id
             LEFT JOIN orders o  ON o.id = oi.order_id
-                                AND o.status NOT IN ('cancelled','refunded')
+                                AND o.status NOT IN ('CANCELLED','REFUNDED')
                                 AND o.created_at >= :since
-            WHERE u.role = 'vendor'
+            WHERE u.role = 'VENDOR'
             GROUP BY u.id, u.full_name, u.email
             ORDER BY revenue DESC
         """),
@@ -197,7 +203,7 @@ async def store_detail_report(
             JOIN orders o ON o.id = oi.order_id
             JOIN products p ON p.id = oi.product_id
             WHERE p.vendor_id = :vendor_id
-              AND o.status NOT IN ('cancelled', 'refunded')
+              AND o.status NOT IN ('CANCELLED', 'REFUNDED')
               AND o.created_at >= :since
             GROUP BY 1 ORDER BY 1
         """),
@@ -212,7 +218,7 @@ async def store_detail_report(
             JOIN orders o ON o.id = oi.order_id
             JOIN products p ON p.id = oi.product_id
             WHERE p.vendor_id = :vendor_id
-              AND o.status NOT IN ('cancelled','refunded')
+              AND o.status NOT IN ('CANCELLED', 'REFUNDED')
               AND o.created_at >= :since
             GROUP BY oi.product_name ORDER BY revenue DESC LIMIT 10
         """),

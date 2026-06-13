@@ -1,7 +1,7 @@
 import Link from "next/link";
 export function HeroSection() {
   return (
-    <section className="relative overflow-hidden bg-gradient-to-br from-brand-600 via-brand-500 to-orange-400">
+    <section className="relative overflow-hidden bg-linear-to-br from-brand-600 via-brand-500 to-orange-400">
       <div
         className="absolute inset-0 opacity-10"
         style={{

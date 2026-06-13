@@ -418,7 +418,7 @@ export default function CheckoutPage() {
                     <span className="text-gray-600 dark:text-gray-400 truncate pr-2">
                       Item × {item.quantity}
                     </span>
-                    <span className="font-medium text-gray-900 dark:text-white flex-shrink-0">
+                    <span className="font-medium text-gray-900 dark:text-white shrink-0">
                       $
                       {(parseFloat(item.unit_price) * item.quantity).toFixed(2)}
                     </span>

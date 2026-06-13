@@ -139,7 +139,7 @@ async def daily_revenue(
             JOIN orders  o ON o.id  = oi.order_id
             JOIN products p ON p.id = oi.product_id
             WHERE p.vendor_id = :vendor_id
-              AND o.status NOT IN ('cancelled', 'refunded')
+              AND o.status NOT IN ('CANCELLED', 'REFUNDED')
               AND o.created_at >= :since
             GROUP BY 1
             ORDER BY 1
@@ -177,7 +177,7 @@ async def monthly_revenue(
             JOIN orders  o ON o.id  = oi.order_id
             JOIN products p ON p.id = oi.product_id
             WHERE p.vendor_id = :vendor_id
-              AND o.status NOT IN ('cancelled', 'refunded')
+              AND o.status NOT IN ('CANCELLED', 'REFUNDED')
               AND o.created_at >= :since
             GROUP BY 1
             ORDER BY 1
