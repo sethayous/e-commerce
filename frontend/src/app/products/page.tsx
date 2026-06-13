@@ -1,32 +1,40 @@
-import type { Metadata } from 'next'
-import { Suspense } from 'react'
-import { ProductGrid } from '@/components/features/product-grid'
-import { ProductFilters } from '@/components/features/product-filters'
-import { ProductSort } from '@/components/features/product-sort'
+import type { Metadata } from "next";
+import { Suspense } from "react";
+import { ProductGrid } from "@/src/components/features/product-grid";
+import { ProductFilters } from "@/src/components/features/product-filters";
+import { ProductSort } from "@/src/components/features/product-sort";
 
 interface Props {
   searchParams: Promise<{
-    q?: string; category_id?: string; min_price?: string; max_price?: string
-    is_featured?: string; sort_by?: string; sort_dir?: string; page?: string
-  }>
+    q?: string;
+    category_id?: string;
+    min_price?: string;
+    max_price?: string;
+    is_featured?: string;
+    sort_by?: string;
+    sort_dir?: string;
+    page?: string;
+  }>;
 }
 
-export async function generateMetadata({ searchParams }: Props): Promise<Metadata> {
-  const params = await searchParams
+export async function generateMetadata({
+  searchParams,
+}: Props): Promise<Metadata> {
+  const params = await searchParams;
   return {
-    title: params.q ? `Search: "${params.q}"` : 'All Products',
-  }
+    title: params.q ? `Search: "${params.q}"` : "All Products",
+  };
 }
 
 export default async function ProductsPage({ searchParams }: Props) {
-  const params = await searchParams
+  const params = await searchParams;
 
   return (
     <div className="max-w-7xl mx-auto px-4 py-8">
       <div className="mb-6 flex items-end justify-between">
         <div>
           <h1 className="text-2xl font-bold text-gray-900 dark:text-white">
-            {params.q ? `Results for "${params.q}"` : 'All Products'}
+            {params.q ? `Results for "${params.q}"` : "All Products"}
           </h1>
         </div>
         <ProductSort searchParams={params} />
@@ -34,7 +42,7 @@ export default async function ProductsPage({ searchParams }: Props) {
 
       <div className="flex gap-8">
         {/* Filters sidebar */}
-        <aside className="hidden lg:block w-52 flex-shrink-0">
+        <aside className="hidden lg:block w-52 shrink-0">
           <ProductFilters searchParams={params} />
         </aside>
 
@@ -46,7 +54,7 @@ export default async function ProductsPage({ searchParams }: Props) {
         </div>
       </div>
     </div>
-  )
+  );
 }
 
 function ProductGridSkeleton() {
@@ -62,5 +70,5 @@ function ProductGridSkeleton() {
         </div>
       ))}
     </div>
-  )
+  );
 }

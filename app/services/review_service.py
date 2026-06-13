@@ -20,8 +20,16 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions.http import ConflictException, NotFoundException, ValidationException
-from app.models import Order, OrderItem, OrderStatus, Product, Review
+from app.core.exceptions.http import (
+    ConflictException,
+    NotFoundException,
+    ValidationException,
+)
+from app.models.catalog.product import Product
+from app.models.catalog.review import Review
+from app.models.enums.order import OrderStatus
+from app.models.orders.order import Order
+from app.models.orders.order_item import OrderItem
 
 
 class ReviewService:
@@ -93,7 +101,7 @@ class ReviewService:
         """Return paginated reviews for a product."""
         filters = [Review.product_id == product_id]
         if approved_only:
-            filters.append(Review.is_approved == True)
+            filters.append(Review.is_approved)
 
         total_result = await self._db.execute(
             select(func.count(Review.id)).where(*filters)
@@ -120,7 +128,7 @@ class ReviewService:
     async def mark_helpful(self, review_id: UUID, user_id: UUID) -> Review:
         """Increment the helpful_votes counter for a review."""
         result = await self._db.execute(
-            select(Review).where(Review.id == review_id, Review.is_approved == True)
+            select(Review).where(Review.id == review_id, Review.is_approved)
         )
         review = result.scalar_one_or_none()
         if not review:
@@ -155,7 +163,7 @@ class ReviewService:
 
     async def _get_product_or_raise(self, product_id: UUID) -> Product:
         result = await self._db.execute(
-            select(Product).where(Product.id == product_id, Product.is_active == True)
+            select(Product).where(Product.id == product_id, Product.is_active)
         )
         product = result.scalar_one_or_none()
         if not product:
@@ -184,7 +192,7 @@ class ReviewService:
                 func.count(Review.id).label("count"),
             ).where(
                 Review.product_id == product_id,
-                Review.is_approved == True,
+                Review.is_approved,
             )
         )
         row = result.one()

@@ -1,0 +1,60 @@
+# ═════════════════════════════════════════════════════════════════════════════
+# USERS
+# ═════════════════════════════════════════════════════════════════════════════
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import TYPE_CHECKING, Optional
+
+from sqlalchemy import UUID, Boolean, DateTime, Enum, String
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.core.database.session import Base
+from app.models.enums.user import UserRole
+from app.models.mixins.timestamp import TimestampMixin
+
+if TYPE_CHECKING:
+    from app.models.analytics.behavior_event import BehaviorEvent
+    from app.models.auth.address import Address
+    from app.models.auth.refresh_token import RefreshToken
+    from app.models.cart.cart import Cart
+    from app.models.catalog.review import Review
+    from app.models.orders.order import Order
+
+
+class User(TimestampMixin, Base):
+    __tablename__ = "users"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    email: Mapped[str] = mapped_column(
+        String(255), unique=True, nullable=False, index=True
+    )
+    username: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
+    hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
+    full_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    phone: Mapped[Optional[str]] = mapped_column(String(30))
+    role: Mapped[UserRole] = mapped_column(
+        Enum(UserRole), default=UserRole.CUSTOMER, nullable=False
+    )
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    is_email_verified: Mapped[bool] = mapped_column(
+        Boolean, default=False, nullable=False
+    )
+    avatar_url: Mapped[Optional[str]] = mapped_column(String(500))
+    last_login_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+
+    # ── relationships ─────────────────────────────────────────────────────────
+    addresses: Mapped[list["Address"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+    orders: Mapped[list["Order"]] = relationship(back_populates="user")
+    cart: Mapped[Optional["Cart"]] = relationship(back_populates="user", uselist=False)
+    reviews: Mapped[list["Review"]] = relationship(back_populates="user")
+    refresh_tokens: Mapped[list["RefreshToken"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+    behavior_events: Mapped[list["BehaviorEvent"]] = relationship(back_populates="user")

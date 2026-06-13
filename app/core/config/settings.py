@@ -23,6 +23,7 @@ class Settings(BaseSettings):
         env_file=".env",
         env_ignore_empty=True,
         extra="ignore",
+        env_file_encoding="utf-8",
     )
 
     # ── Application ──────────────────────────────────────────────────────────
@@ -43,7 +44,7 @@ class Settings(BaseSettings):
     POSTGRES_HOST: str = "localhost"
     POSTGRES_PORT: int = 5432
     POSTGRES_DB: str = "ecommerce"
-    POSTGRES_USER: str = "postgres"
+    POSTGRES_USER: str = "ecom"
     POSTGRES_PASSWORD: str
 
     # Async DSN built from components
@@ -58,7 +59,7 @@ class Settings(BaseSettings):
     def SYNC_DATABASE_URL(self) -> str:
         """Used by Alembic migrations (sync driver)."""
         return (
-            f"postgresql+psycopg2://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}"
+            f"postgresql+psycopg://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}"
             f"@{self.POSTGRES_HOST}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
         )
 

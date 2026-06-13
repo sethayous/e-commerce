@@ -130,7 +130,7 @@ def create_app() -> FastAPI:
     app.add_middleware(RequestContextMiddleware)
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],  # tighten in production via BACKEND_CORS_ORIGINS
+        allow_origins=settings.BACKEND_CORS_ORIGINS,  # tighten in production via BACKEND_CORS_ORIGINS
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],

@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions.http import ValidationException
-from app.models import Coupon
+from app.models.marketing.coupon import Coupon
 
 
 class CouponService:
@@ -22,7 +22,7 @@ class CouponService:
         Raises ValidationException on invalid / expired / exhausted coupons.
         """
         result = await self._db.execute(
-            select(Coupon).where(Coupon.code == code.upper(), Coupon.is_active == True)
+            select(Coupon).where(Coupon.code == code.upper(), Coupon.is_active)
         )
         coupon = result.scalar_one_or_none()
 
@@ -42,7 +42,9 @@ class CouponService:
             )
 
         if coupon.discount_type == "percentage":
-            discount = (subtotal * coupon.discount_value / 100).quantize(Decimal("0.01"))
+            discount = (subtotal * coupon.discount_value / 100).quantize(
+                Decimal("0.01")
+            )
         else:  # fixed
             discount = min(coupon.discount_value, subtotal)
 

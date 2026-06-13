@@ -15,7 +15,7 @@ Usage:
 
 from typing import Annotated
 
-from fastapi import Depends
+from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,20 +23,46 @@ from app.core.database.session import get_db
 from app.core.exceptions.http import ForbiddenException, UnauthorizedException
 from app.core.security.tokens import TokenType, decode_token
 from app.models import UserRole
+from app.models.auth.user import User
 from app.repositories.user_repository import UserRepository
 
 # Bearer token extractor – returns None instead of auto-raising 401
 _bearer = HTTPBearer(auto_error=False)
 
 
+# async def get_current_user(
+#     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+#     db: AsyncSession = Depends(get_db),
+# ):
+#     """
+#     Validate the Bearer token and return the authenticated User model.
+#     Raises 401 if token is missing, invalid, or user does not exist.
+#     """
+#     if not credentials:
+#         raise UnauthorizedException("Authentication required")
+
+#     payload = decode_token(credentials.credentials, expected_type=TokenType.ACCESS)
+
+#     repo = UserRepository(db)
+#     user = await repo.get_by_id(payload.user_id)
+
+#     if not user:
+#         raise UnauthorizedException("User not found")
+#     if not user.is_active:
+#         raise UnauthorizedException("Account is disabled")
+
+#     return user
+
+
 async def get_current_user(
+    request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
     db: AsyncSession = Depends(get_db),
 ):
-    """
-    Validate the Bearer token and return the authenticated User model.
-    Raises 401 if token is missing, invalid, or user does not exist.
-    """
+    # ✅ Allow CORS preflight
+    if request.method == "OPTIONS":
+        return None
+
     if not credentials:
         raise UnauthorizedException("Authentication required")
 
@@ -76,12 +102,30 @@ def require_roles(*roles: UserRole):
 
 
 # ── Annotated shorthand types ─────────────────────────────────────────────────
-CurrentUser = Annotated[object, Depends(get_current_user)]
+CurrentUser = Annotated[
+    User,
+    Depends(get_current_user),
+]
 AdminUser = Annotated[
-    object, Depends(require_roles(UserRole.ADMIN, UserRole.SUPER_ADMIN))
+    User,
+    Depends(
+        require_roles(
+            UserRole.ADMIN,
+            UserRole.SUPER_ADMIN,
+        )
+    ),
 ]
 VendorUser = Annotated[
-    object,
-    Depends(require_roles(UserRole.VENDOR, UserRole.ADMIN, UserRole.SUPER_ADMIN)),
+    User,
+    Depends(
+        require_roles(
+            UserRole.VENDOR,
+            UserRole.ADMIN,
+            UserRole.SUPER_ADMIN,
+        )
+    ),
 ]
-SuperAdminUser = Annotated[object, Depends(require_roles(UserRole.SUPER_ADMIN))]
+SuperAdminUser = Annotated[
+    User,
+    Depends(require_roles(UserRole.SUPER_ADMIN)),
+]

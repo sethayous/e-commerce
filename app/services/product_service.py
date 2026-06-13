@@ -14,9 +14,11 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions.http import ForbiddenException, NotFoundException
-from app.models import Inventory, Product, UserRole
+from app.models.catalog.product import Product
+from app.models.enums.user import UserRole
+from app.models.inventory.inventory import Inventory
 from app.repositories.product_repository import ProductRepository
-from app.schemas import ProductCreateRequest, ProductUpdateRequest
+from app.schemas.product import ProductCreateRequest, ProductUpdateRequest
 
 
 def _slugify(text: str) -> str:
@@ -76,7 +78,9 @@ class ProductService:
         await self._index_product(product)
         return product
 
-    async def update(self, product_id: UUID, payload: ProductUpdateRequest, actor) -> Product:
+    async def update(
+        self, product_id: UUID, payload: ProductUpdateRequest, actor
+    ) -> Product:
         product = await self._repo.get_or_raise(product_id)
         if actor.role == UserRole.VENDOR and product.vendor_id != actor.id:
             raise ForbiddenException("You can only edit your own products")
@@ -96,13 +100,18 @@ class ProductService:
 
     async def update_stock(self, product_id: UUID, quantity_delta: int) -> Inventory:
         from sqlalchemy import select, update
-        result = await self._db.execute(select(Inventory).where(Inventory.product_id == product_id))
+
+        result = await self._db.execute(
+            select(Inventory).where(Inventory.product_id == product_id)
+        )
         inventory = result.scalar_one_or_none()
         if not inventory:
             raise NotFoundException("Inventory", product_id)
         new_qty = max(0, inventory.quantity_available + quantity_delta)
         await self._db.execute(
-            update(Inventory).where(Inventory.product_id == product_id).values(quantity_available=new_qty)
+            update(Inventory)
+            .where(Inventory.product_id == product_id)
+            .values(quantity_available=new_qty)
         )
         await self._db.flush()
         await self._db.refresh(inventory)
@@ -110,11 +119,19 @@ class ProductService:
 
     async def _index_product(self, product: Product) -> None:
         try:
-            from app.core.config.settings import settings
             import httpx
-            doc = {"id": str(product.id), "name": product.name, "slug": product.slug,
-                   "description": product.description or "", "sku": product.sku,
-                   "base_price": float(product.base_price), "is_active": product.is_active}
+
+            from app.core.config.settings import settings
+
+            doc = {
+                "id": str(product.id),
+                "name": product.name,
+                "slug": product.slug,
+                "description": product.description or "",
+                "sku": product.sku,
+                "base_price": float(product.base_price),
+                "is_active": product.is_active,
+            }
             async with httpx.AsyncClient(timeout=1.0) as client:
                 await client.put(
                     f"{settings.ELASTICSEARCH_URL}/{settings.ELASTICSEARCH_PRODUCT_INDEX}/_doc/{product.id}",
@@ -125,8 +142,10 @@ class ProductService:
 
     async def _deindex_product(self, product_id: UUID) -> None:
         try:
-            from app.core.config.settings import settings
             import httpx
+
+            from app.core.config.settings import settings
+
             async with httpx.AsyncClient(timeout=1.0) as client:
                 await client.delete(
                     f"{settings.ELASTICSEARCH_URL}/{settings.ELASTICSEARCH_PRODUCT_INDEX}/_doc/{product_id}"

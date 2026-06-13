@@ -1,21 +1,39 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss";
+
+@theme {
+  --color-brand-50: #fef7ee;
+  --color-brand-100: #fdecd5;
+  --color-brand-200: #fad5aa;
+  --color-brand-300: #f6b774;
+  --color-brand-400: #f19041;
+  --color-brand-500: #ed7620;
+  --color-brand-600: #de5c16;
+  --color-brand-700: #b84515;
+  --color-brand-800: #93381a;
+  --color-brand-900: #762f18;
+  --color-brand-950: #40150a;
+}
 
 @layer base {
   html {
     scroll-behavior: smooth;
   }
 
-  body {
-    @apply antialiased;
-  }
-
   /* Custom scrollbar */
-  ::-webkit-scrollbar { width: 6px; height: 6px; }
-  ::-webkit-scrollbar-track { background: transparent; }
-  ::-webkit-scrollbar-thumb { @apply bg-gray-300 dark:bg-gray-600 rounded-full; }
-  ::-webkit-scrollbar-thumb:hover { @apply bg-gray-400 dark:bg-gray-500; }
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background-color: var(--color-gray-300);
+    border-radius: 9999px;
+  }
+  .dark ::-webkit-scrollbar-thumb {
+    background-color: var(--color-gray-600);
+  }
 }
 
 @layer components {

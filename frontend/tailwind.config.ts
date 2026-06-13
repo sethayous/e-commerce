@@ -9,21 +9,6 @@ const config: Config = {
   ],
   theme: {
     extend: {
-      colors: {
-        brand: {
-          50: "#fef7ee",
-          100: "#fdecd5",
-          200: "#fad5aa",
-          300: "#f6b774",
-          400: "#f19041",
-          500: "#ed7620",
-          600: "#de5c16",
-          700: "#b84515",
-          800: "#93381a",
-          900: "#762f18",
-          950: "#40150a",
-        },
-      },
       fontFamily: {
         sans: ["Inter", "system-ui", "sans-serif"],
         display: ["Georgia", "serif"],

@@ -58,25 +58,34 @@ PRODUCT_INDEX_MAPPING = {
     },
     "mappings": {
         "properties": {
-            "id":                 {"type": "keyword"},
-            "name":               {"type": "text", "analyzer": "product_analyzer", "search_analyzer": "product_search_analyzer", "boost": 3.0},
-            "slug":               {"type": "keyword"},
-            "description":        {"type": "text", "analyzer": "product_analyzer"},
-            "short_description":  {"type": "text", "analyzer": "product_analyzer", "boost": 1.5},
-            "sku":                {"type": "keyword", "boost": 2.0},
-            "category_id":        {"type": "keyword"},
-            "category_name":      {"type": "keyword"},
-            "vendor_id":          {"type": "keyword"},
-            "base_price":         {"type": "scaled_float", "scaling_factor": 100},
-            "sale_price":         {"type": "scaled_float", "scaling_factor": 100},
-            "is_active":          {"type": "boolean"},
-            "is_featured":        {"type": "boolean"},
-            "average_rating":     {"type": "float"},
-            "review_count":       {"type": "integer"},
-            "view_count":         {"type": "integer"},
-            "attributes":         {"type": "object", "enabled": False},
-            "primary_image_url":  {"type": "keyword", "index": False},
-            "created_at":         {"type": "date"},
+            "id": {"type": "keyword"},
+            "name": {
+                "type": "text",
+                "analyzer": "product_analyzer",
+                "search_analyzer": "product_search_analyzer",
+                "boost": 3.0,
+            },
+            "slug": {"type": "keyword"},
+            "description": {"type": "text", "analyzer": "product_analyzer"},
+            "short_description": {
+                "type": "text",
+                "analyzer": "product_analyzer",
+                "boost": 1.5,
+            },
+            "sku": {"type": "keyword", "boost": 2.0},
+            "category_id": {"type": "keyword"},
+            "category_name": {"type": "keyword"},
+            "vendor_id": {"type": "keyword"},
+            "base_price": {"type": "scaled_float", "scaling_factor": 100},
+            "sale_price": {"type": "scaled_float", "scaling_factor": 100},
+            "is_active": {"type": "boolean"},
+            "is_featured": {"type": "boolean"},
+            "average_rating": {"type": "float"},
+            "review_count": {"type": "integer"},
+            "view_count": {"type": "integer"},
+            "attributes": {"type": "object", "enabled": False},
+            "primary_image_url": {"type": "keyword", "index": False},
+            "created_at": {"type": "date"},
         }
     },
 }
@@ -151,6 +160,7 @@ async def bulk_index_products(docs: list[dict[str, Any]]) -> tuple[int, int]:
         for doc in docs:
             lines.append(f'{{"index": {{"_id": "{doc["id"]}"}}}}\n')
             import json
+
             lines.append(json.dumps(doc) + "\n")
         body = "".join(lines)
 
@@ -163,7 +173,8 @@ async def bulk_index_products(docs: list[dict[str, Any]]) -> tuple[int, int]:
             data = resp.json()
             if data.get("errors"):
                 failed = sum(
-                    1 for item in data.get("items", [])
+                    1
+                    for item in data.get("items", [])
                     if item.get("index", {}).get("error")
                 )
                 return len(docs) - failed, failed
@@ -196,15 +207,22 @@ async def search_products(
     filter_clauses: list[dict] = []
 
     if query:
-        must.append({
-            "multi_match": {
-                "query": query,
-                "fields": ["name^3", "short_description^1.5", "description", "sku^2"],
-                "type": "best_fields",
-                "fuzziness": "AUTO",
-                "prefix_length": 2,
+        must.append(
+            {
+                "multi_match": {
+                    "query": query,
+                    "fields": [
+                        "name^3",
+                        "short_description^1.5",
+                        "description",
+                        "sku^2",
+                    ],
+                    "type": "best_fields",
+                    "fuzziness": "AUTO",
+                    "prefix_length": 2,
+                }
             }
-        })
+        )
 
     if category_id:
         filter_clauses.append({"term": {"category_id": category_id}})
@@ -241,8 +259,15 @@ async def search_products(
         "from": from_,
         "size": page_size,
         "_source": [
-            "id", "name", "slug", "base_price", "sale_price",
-            "average_rating", "review_count", "is_featured", "primary_image_url",
+            "id",
+            "name",
+            "slug",
+            "base_price",
+            "sale_price",
+            "average_rating",
+            "review_count",
+            "is_featured",
+            "primary_image_url",
         ],
         "highlight": {
             "fields": {"name": {}, "description": {"fragment_size": 150}},

@@ -9,6 +9,7 @@ from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, status
+from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,9 +17,8 @@ from app.core.database.session import get_db
 from app.core.exceptions.http import ConflictException, NotFoundException
 from app.core.security.dependencies import AdminUser
 from app.core.security.tokens import hash_password
-from app.models import Inventory, Order, OrderItem, OrderStatus, Product, User, UserRole
-from app.schemas import UserResponse
-from pydantic import BaseModel, EmailStr, Field
+from app.models import Order, OrderStatus, Product, User, UserRole
+from app.schemas.user import UserResponse
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
 
@@ -33,18 +33,27 @@ class CreateVendorRequest(BaseModel):
 
 # ── Vendor management ──────────────────────────────────────────────────────────
 
-@router.post("/vendors", response_model=UserResponse, status_code=status.HTTP_201_CREATED,
-             summary="Create a new vendor account")
+
+@router.post(
+    "/vendors",
+    response_model=UserResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a new vendor account",
+)
 async def create_vendor(
     payload: CreateVendorRequest,
     current_user: AdminUser,
     db: AsyncSession = Depends(get_db),
 ) -> UserResponse:
     # Check uniqueness
-    existing_email = await db.scalar(select(User).where(User.email == payload.email.lower()))
+    existing_email = await db.scalar(
+        select(User).where(User.email == payload.email.lower())
+    )
     if existing_email:
         raise ConflictException(f"Email '{payload.email}' is already registered")
-    existing_username = await db.scalar(select(User).where(User.username == payload.username))
+    existing_username = await db.scalar(
+        select(User).where(User.username == payload.username)
+    )
     if existing_username:
         raise ConflictException(f"Username '{payload.username}' is already taken")
 
@@ -65,10 +74,10 @@ async def create_vendor(
 
 @router.get("/vendors", summary="List all vendor accounts")
 async def list_vendors(
+    current_user: AdminUser,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     search: Optional[str] = None,
-    current_user: AdminUser = None,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     stmt = select(User).where(User.role == UserRole.VENDOR)
@@ -84,7 +93,8 @@ async def list_vendors(
     )
     result = await db.execute(
         stmt.order_by(User.created_at.desc())
-        .offset((page - 1) * page_size).limit(page_size)
+        .offset((page - 1) * page_size)
+        .limit(page_size)
     )
     vendors = result.scalars().all()
     return {
@@ -99,7 +109,7 @@ async def list_vendors(
 async def toggle_vendor_status(
     vendor_id: UUID,
     is_active: bool,
-    current_user: AdminUser = None,
+    current_user: AdminUser,
     db: AsyncSession = Depends(get_db),
 ) -> UserResponse:
     vendor = await db.scalar(
@@ -115,10 +125,13 @@ async def toggle_vendor_status(
 
 # ── Store reports ──────────────────────────────────────────────────────────────
 
-@router.get("/reports/stores", summary="Revenue and order summary for all vendor stores")
+
+@router.get(
+    "/reports/stores", summary="Revenue and order summary for all vendor stores"
+)
 async def all_stores_report(
+    current_user: AdminUser,
     days: int = Query(default=30, ge=1, le=365),
-    current_user: AdminUser = None,
     db: AsyncSession = Depends(get_db),
 ) -> list[dict]:
     since = datetime.now(UTC) - timedelta(days=days)
@@ -156,11 +169,13 @@ async def all_stores_report(
     ]
 
 
-@router.get("/reports/stores/{vendor_id}", summary="Detailed report for a specific vendor store")
+@router.get(
+    "/reports/stores/{vendor_id}", summary="Detailed report for a specific vendor store"
+)
 async def store_detail_report(
     vendor_id: UUID,
+    current_user: AdminUser,
     days: int = Query(default=30, ge=1, le=365),
-    current_user: AdminUser = None,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     vendor = await db.scalar(
@@ -213,11 +228,19 @@ async def store_detail_report(
         },
         "period_days": days,
         "daily_revenue": [
-            {"date": str(r.day.date()), "orders": int(r.orders), "revenue": float(r.revenue)}
+            {
+                "date": str(r.day.date()),
+                "orders": int(r.orders),
+                "revenue": float(r.revenue),
+            }
             for r in daily.all()
         ],
         "top_products": [
-            {"name": r.product_name, "units_sold": int(r.units), "revenue": float(r.revenue)}
+            {
+                "name": r.product_name,
+                "units_sold": int(r.units),
+                "revenue": float(r.revenue),
+            }
             for r in top.all()
         ],
     }
@@ -226,22 +249,26 @@ async def store_detail_report(
 # ── Platform overview (admin dashboard) ───────────────────────────────────────
 @router.get("/dashboard", summary="Platform-wide dashboard metrics")
 async def platform_dashboard(
-    current_user: AdminUser = None,
+    current_user: AdminUser,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     total_vendors = await db.scalar(
-        select(func.count(User.id)).where(User.role == UserRole.VENDOR, User.is_active == True)
+        select(func.count(User.id)).where(User.role == UserRole.VENDOR, User.is_active)
     )
     total_customers = await db.scalar(
-        select(func.count(User.id)).where(User.role == UserRole.CUSTOMER, User.is_active == True)
+        select(func.count(User.id)).where(
+            User.role == UserRole.CUSTOMER, User.is_active
+        )
     )
     total_products = await db.scalar(
-        select(func.count(Product.id)).where(Product.is_active == True)
+        select(func.count(Product.id)).where(Product.is_active)
     )
     since_30d = datetime.now(UTC) - timedelta(days=30)
     revenue_30d = await db.scalar(
         select(func.coalesce(func.sum(Order.total_amount), 0)).where(
-            Order.status.in_([OrderStatus.CONFIRMED, OrderStatus.SHIPPED, OrderStatus.DELIVERED]),
+            Order.status.in_(
+                [OrderStatus.CONFIRMED, OrderStatus.SHIPPED, OrderStatus.DELIVERED]
+            ),
             Order.created_at >= since_30d,
         )
     )

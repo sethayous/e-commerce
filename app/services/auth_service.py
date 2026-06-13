@@ -14,7 +14,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config.settings import settings
-from app.core.exceptions.http import ConflictException, NotFoundException, UnauthorizedException
+from app.core.exceptions.http import ConflictException, UnauthorizedException
 from app.core.security.tokens import (
     TokenType,
     create_access_token,
@@ -77,7 +77,9 @@ class AuthService:
         if not user.is_active:
             raise UnauthorizedException("Account is disabled")
 
-        tokens = await self._issue_tokens(user, user_agent=user_agent, ip_address=ip_address)
+        tokens = await self._issue_tokens(
+            user, user_agent=user_agent, ip_address=ip_address
+        )
 
         # Update last login timestamp
         await self._user_repo.update(user, last_login_at=datetime.now(UTC))
@@ -120,10 +122,12 @@ class AuthService:
     async def logout_all_devices(self, user_id: UUID) -> None:
         """Revoke all refresh tokens for a user (force sign-out everywhere)."""
         from sqlalchemy import update
+
         from app.models import RefreshToken
+
         await self._db.execute(
             update(RefreshToken)
-            .where(RefreshToken.user_id == user_id, RefreshToken.revoked == False)
+            .where(RefreshToken.user_id == user_id, RefreshToken.revoked)
             .values(revoked=True)
         )
 
@@ -141,7 +145,8 @@ class AuthService:
         token_record = RefreshToken(
             user_id=user.id,
             token_hash=_hash_token(refresh_token),
-            expires_at=datetime.now(UTC) + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
+            expires_at=datetime.now(UTC)
+            + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
             user_agent=user_agent,
             ip_address=ip_address,
         )
@@ -157,6 +162,7 @@ class AuthService:
 
     async def _get_refresh_token(self, token_hash: str) -> RefreshToken | None:
         from sqlalchemy import select
+
         result = await self._db.execute(
             select(RefreshToken).where(RefreshToken.token_hash == token_hash)
         )
