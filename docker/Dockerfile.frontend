@@ -1,0 +1,77 @@
+# ════════════════════════════════════════════════════════════════════
+# Dockerfile.frontend — Next.js 16 (Multi-stage)
+# ════════════════════════════════════════════════════════════════════
+# Stages:
+#   deps          – install dependencies (cached layer)
+#   development   – dev server with hot reload
+#   builder       – production build
+#   production    – minimal runtime image (non-root)
+#
+# NOTE: Uses `npm install` instead of `npm ci` because no
+# package-lock.json exists in the repo yet. Once you run
+# `npm install` locally and commit package-lock.json, you
+# can switch back to `npm ci --frozen-lockfile` for reproducible builds.
+
+FROM node:26-alpine3.24 AS base
+WORKDIR /app
+ENV NEXT_TELEMETRY_DISABLED=1
+RUN apk add --no-cache libc6-compat
+
+
+# ═══════════════════════════════════════
+FROM base AS deps
+
+COPY package.json ./
+# npm install works with or without a lock file.
+# It creates node_modules and generates a package-lock.json inside the container.
+RUN npm install --legacy-peer-deps
+
+
+# ═══════════════════════════════════════
+FROM base AS development
+
+COPY --from=deps /app/node_modules ./node_modules
+COPY . .
+
+EXPOSE 3000
+ENV PORT=3000 \
+    HOSTNAME="0.0.0.0"
+
+CMD ["npm", "run", "dev"]
+
+
+# ═══════════════════════════════════════
+FROM base AS builder
+
+COPY --from=deps /app/node_modules ./node_modules
+COPY . .
+
+ARG NEXT_PUBLIC_API_URL
+ARG NEXT_PUBLIC_APP_NAME="Smart E-Commerce"
+
+ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL \
+    NEXT_PUBLIC_APP_NAME=$NEXT_PUBLIC_APP_NAME
+
+RUN npm run build
+
+
+# ═══════════════════════════════════════
+FROM base AS production
+
+# Create non-root user
+RUN addgroup --system --gid 1001 nodejs && \
+    adduser  --system --uid  1001 nextjs
+
+# Copy built output (standalone mode)
+COPY --from=builder /app/public ./public
+COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
+COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
+
+USER nextjs
+
+EXPOSE 3000
+ENV PORT=3000 \
+    HOSTNAME="0.0.0.0" \
+    NODE_ENV=production
+
+CMD ["node", "server.js"]

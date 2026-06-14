@@ -1,0 +1,73 @@
+# ════════════════════════════════════════════════════════════════════
+# Dockerfile.api — FastAPI Backend (Multi-stage)
+# ════════════════════════════════════════════════════════════════════
+# Stages:
+#   base        — common Python environment + system deps
+#   development — hot-reload, dev tools
+#   production  — minimal, non-root, optimized
+
+FROM python:3.14.10-slim AS base
+
+# ── System dependencies ───────────────────────────────────────────
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libpq-dev \
+    curl \
+    gcc \
+    && rm -rf /var/lib/apt/lists/*
+
+# ── Python environment ────────────────────────────────────────────
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONFAULTHANDLER=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_DEFAULT_TIMEOUT=100
+
+WORKDIR /app
+
+# ── Install Python dependencies (cached layer) ───────────────────
+# Copy only requirements first so Docker cache isn't busted on code changes
+COPY requirements.txt .
+
+RUN pip install --upgrade pip \
+ && pip install --no-cache-dir -r requirements.txt
+
+
+# ═══════════════════════════════════════
+FROM base AS development
+
+RUN pip install --no-cache-dir \
+    watchfiles \
+    pytest \
+    pytest-asyncio \
+    pytest-cov \
+    httpx \
+    aiosqlite
+
+COPY . .
+
+EXPOSE 8000
+
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+
+
+# ═══════════════════════════════════════
+FROM base AS production
+
+# Create non-root user
+RUN groupadd --gid 1001 appgroup && \
+    useradd --uid 1001 --gid appgroup --shell /bin/bash --create-home appuser
+
+COPY --chown=appuser:appgroup . .
+
+USER appuser
+
+EXPOSE 8000
+
+CMD ["gunicorn", "app.main:app", \
+     "--worker-class", "uvicorn.workers.UvicornWorker", \
+     "--workers", "4", \
+     "--bind", "0.0.0.0:8000", \
+     "--timeout", "60", \
+     "--access-logfile", "-", \
+     "--error-logfile", "-"]
