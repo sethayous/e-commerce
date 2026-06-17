@@ -36,7 +36,7 @@ class Settings(BaseSettings):
     # ── Security ─────────────────────────────────────────────────────────────
     SECRET_KEY: str
     JWT_ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
     BCRYPT_ROUNDS: int = 12
 
@@ -142,6 +142,8 @@ class Settings(BaseSettings):
     # ── Frontend ──────────────────────────────────────────────────────────────
     FRONTEND_URL: str = "http://localhost:3000"
 
+    # ── Backend ──────────────────────────────────────────────────────────────
+    BACKEND_URL: str = "http://localhost:8000"
 
 @lru_cache
 def get_settings() -> Settings:

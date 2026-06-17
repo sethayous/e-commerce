@@ -98,7 +98,7 @@ export function Navbar() {
     >
       <div className="max-w-7xl mx-auto px-4 h-16 flex items-center gap-4">
         {/* Logo */}
-        <Link href="/" className="flex-shrink-0 flex items-center gap-2">
+        <Link href="/" className="shrink-0 flex items-center gap-2">
           <div
             className={`w-8 h-8 rounded-lg flex items-center justify-center ${isAdmin ? "bg-purple-500" : isVendor ? "bg-blue-500" : "bg-orange-500"}`}
           >
@@ -161,7 +161,7 @@ export function Navbar() {
             >
               <ShoppingCart className="w-5 h-5 text-gray-700 dark:text-gray-300" />
               {cartItemCount > 0 && (
-                <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] bg-orange-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center px-1">
+                <span className="absolute -top-0.5 -right-0.5 min-w-4.5 h-4.5 bg-orange-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center px-1">
                   {cartItemCount > 99 ? "99+" : cartItemCount}
                 </span>
               )}
@@ -180,7 +180,7 @@ export function Navbar() {
                 >
                   {user.full_name.charAt(0).toUpperCase()}
                 </div>
-                <span className="text-sm font-medium text-gray-700 dark:text-gray-300 hidden sm:block max-w-[100px] truncate">
+                <span className="text-sm font-medium text-gray-700 dark:text-gray-300 hidden sm:block max-w-25 truncate">
                   {user.full_name.split(" ")[0]}
                 </span>
                 <ChevronDown className="w-3 h-3 text-gray-400" />

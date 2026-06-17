@@ -62,14 +62,20 @@ export function ProductCard({ product, priority = false }: ProductCardProps) {
       <div className="relative aspect-square overflow-hidden bg-gray-50 dark:bg-gray-800">
         {product.primary_image ? (
           <Image
-            src={product.primary_image}
+            src={product.primary_image ?? "/placeholder-product.png"}
             alt={product.name}
             fill
+            unoptimized
             sizes="(max-width:640px) 50vw,(max-width:1024px) 33vw,25vw"
             className="object-cover group-hover:scale-105 transition-transform duration-300"
             priority={priority}
           />
         ) : (
+          // <img
+          //   src={product.primary_image}
+          //   alt={product.name}
+          //   className="w-full h-full object-cover"
+          // />
           <div className="absolute inset-0 flex items-center justify-center text-gray-300 dark:text-gray-700">
             <span className="text-5xl">🛍️</span>
           </div>
