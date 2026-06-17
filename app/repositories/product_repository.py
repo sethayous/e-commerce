@@ -90,6 +90,11 @@ class ProductRepository(BaseRepository[Product]):
             page_size=page_size,
             filters=filters,
             order_by=order,
+            options=[
+                selectinload(Product.images),
+                selectinload(Product.variants),
+                selectinload(Product.inventory),
+            ],
         )
 
     async def increment_view_count(self, product_id: UUID) -> None:

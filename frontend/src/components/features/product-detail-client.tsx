@@ -75,9 +75,10 @@ export function ProductDetailClient({ product }: Props) {
         <div className="relative aspect-square rounded-2xl overflow-hidden bg-gray-50 dark:bg-gray-900 border border-gray-100 dark:border-gray-800">
           {activeImage ? (
             <Image
-              src={activeImage.url}
+              src={activeImage.url ?? "/placeholder-product.png"}
               alt={activeImage.alt_text ?? product.name}
               fill
+              unoptimized
               sizes="(max-width: 1024px) 100vw, 50vw"
               className="object-cover"
               priority
@@ -112,6 +113,7 @@ export function ProductDetailClient({ product }: Props) {
                   src={img.url}
                   alt={img.alt_text ?? ""}
                   fill
+                  unoptimized
                   className="object-cover"
                   sizes="80px"
                 />

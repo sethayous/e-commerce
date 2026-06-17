@@ -53,17 +53,25 @@ class BaseRepository(Generic[ModelT]):
     async def get_all(
         self,
         *,
-        offset: int = 0,
-        limit: int = 20,
+        offset=0,
+        limit=20,
         filters: list[Any] | None = None,
         order_by: Any | None = None,
+        options: list[Any] | None = None,
     ) -> list[ModelT]:
         stmt = select(self._model)
+
         if filters:
             stmt = stmt.where(*filters)
+
+        if options:
+            stmt = stmt.options(*options)
+
         if order_by is not None:
             stmt = stmt.order_by(order_by)
+
         stmt = stmt.offset(offset).limit(limit)
+
         result = await self._db.execute(stmt)
         return list(result.scalars().all())
 
@@ -103,16 +111,18 @@ class BaseRepository(Generic[ModelT]):
     # ── Pagination helper ─────────────────────────────────────────────────────
     async def paginate(
         self,
+        *,
         page: int = 1,
         page_size: int = 20,
         filters: list[Any] | None = None,
         order_by: Any | None = None,
+        options: list[Any] | None = None,
     ) -> dict[str, Any]:
         """Returns {'items': [...], 'total': N, 'page': N, 'pages': N}."""
         offset = (page - 1) * page_size
         total = await self.count(filters)
         items = await self.get_all(
-            offset=offset, limit=page_size, filters=filters, order_by=order_by
+            offset=offset, limit=page_size, filters=filters, order_by=order_by, options=options,
         )
         return {
             "items": items,

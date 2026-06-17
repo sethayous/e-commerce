@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from app.core.config.paths import STATIC_DIR
 from app.core.config.settings import settings
 from app.core.database.session import check_database_health
 from app.core.exceptions.handlers import register_exception_handlers
@@ -121,9 +122,15 @@ def create_app() -> FastAPI:
     )
 
     # ── Static files (uploaded product images) ────────────────────────────────
-    static_dir = Path("/app/static/products")
-    static_dir.mkdir(parents=True, exist_ok=True)
-    app.mount("/static", StaticFiles(directory="/app/static"), name="static")
+    # static_dir = Path("/app/static/products")
+    # static_dir.mkdir(parents=True, exist_ok=True)
+    # app.mount("/static", StaticFiles(directory="/app/static"), name="static")
+
+    app.mount(
+        "/static",
+        StaticFiles(directory=str(STATIC_DIR)),
+        name="static",
+    )
 
     # ── Middleware ─────────────────────────────────────────────────────────────
     app.add_middleware(GZipMiddleware, minimum_size=1000)

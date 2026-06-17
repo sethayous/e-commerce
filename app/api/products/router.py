@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import uuid as _uuid
 from decimal import Decimal
 from pathlib import Path
@@ -13,6 +14,8 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.config.paths import PRODUCT_UPLOAD_DIR
+from app.core.config.settings import settings
 from app.core.database.session import get_db
 from app.core.exceptions.http import ValidationException
 from app.core.security.dependencies import CurrentUser, VendorUser
@@ -21,20 +24,15 @@ from app.models.catalog.product_image import ProductImage
 from app.models.enums.analytics import EventType
 from app.repositories.product_repository import ProductRepository
 from app.schemas.common import PaginatedResponse
-from app.schemas.product import (
-    ProductCreateRequest,
-    ProductDetailResponse,
-    ProductListItem,
-    ProductUpdateRequest,
-)
+from app.schemas.product import (ProductCreateRequest, ProductDetailResponse,
+                                 ProductListItem, ProductUpdateRequest)
 from app.schemas.recommendation import RecommendationResponse
 from app.services.analytics_service import AnalyticsService
 from app.services.product_service import ProductService
 
-router = APIRouter(prefix="/products", tags=["Products"])
+logger = logging.getLogger(__name__)
 
-UPLOAD_DIR = Path("/app/static/products")
-UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+router = APIRouter(prefix="/products", tags=["Products"])
 
 
 def _safe_detail(product: Product) -> ProductDetailResponse:
@@ -109,7 +107,10 @@ async def list_products(
                 next((img.url for img in p.images), None) if p.images else None,
             )
         except Exception:
-            pass
+            logger.exception(
+                "Failed to resolve primary image for product %s",
+                p.id,
+            )
         items.append(
             ProductListItem(
                 id=p.id,
@@ -132,23 +133,7 @@ async def list_products(
     )
 
 
-@router.get(
-    "/{slug}", response_model=ProductDetailResponse, summary="Product detail by slug"
-)
-async def get_product(
-    slug: str,
-    db: AsyncSession = Depends(get_db),
-) -> ProductDetailResponse:
-    service = ProductService(db)
-    product = await service.get_by_slug(slug)
-    # Eagerly reload with images to avoid lazy-load
-    result = await db.execute(
-        select(Product)
-        .where(Product.id == product.id)
-        .options(selectinload(Product.images))
-    )
-    loaded = result.scalar_one_or_none() or product
-    return _safe_detail(loaded)
+
 
 
 @router.post(
@@ -220,9 +205,12 @@ async def upload_product_image(
     if ext not in ("jpg", "jpeg", "png", "webp", "gif"):
         ext = "jpg"
     filename = f"{product_id}_{_uuid.uuid4().hex[:10]}.{ext}"
-    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    (UPLOAD_DIR / filename).write_bytes(content)
-    image_url = f"/static/products/{filename}"
+    path = PRODUCT_UPLOAD_DIR / filename
+    path.write_bytes(content)
+    print(path)
+    print(path.exists())
+    image_url = f"{settings.BACKEND_URL}/static/products/{filename}"
+
     if is_primary:
         await db.execute(
             update(ProductImage)
@@ -236,10 +224,29 @@ async def upload_product_image(
         is_primary=is_primary,
         sort_order=0,
     )
+    print(PRODUCT_UPLOAD_DIR.resolve())
+    print((PRODUCT_UPLOAD_DIR / filename).exists())
     db.add(img)
     await db.flush()
     return {"id": str(img.id), "url": image_url, "is_primary": is_primary}
 
+@router.get(
+    "/{slug}", response_model=ProductDetailResponse, summary="Product detail by slug"
+)
+async def get_product(
+    slug: str,
+    db: AsyncSession = Depends(get_db),
+) -> ProductDetailResponse:
+    service = ProductService(db)
+    product = await service.get_by_slug(slug)
+    # Eagerly reload with images to avoid lazy-load
+    result = await db.execute(
+        select(Product)
+        .where(Product.id == product.id)
+        .options(selectinload(Product.images))
+    )
+    loaded = result.scalar_one_or_none() or product
+    return _safe_detail(loaded)
 
 @router.get(
     "/{product_id}/similar",

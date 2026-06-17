@@ -59,6 +59,7 @@ export default async function ProductDetailPage({ params }: Props) {
               src={primaryImage.url}
               alt={primaryImage.alt_text ?? product.name}
               fill
+              unoptimized
               priority
               sizes="(max-width:1024px) 100vw, 50vw"
               className="object-cover"

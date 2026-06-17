@@ -218,12 +218,12 @@ export default function VendorDashboardPage() {
           {[
             {
               label: "Today's Revenue",
-              value: `$${dashboard.revenue.today.toFixed(2)}`,
+              value: `$${dashboard.revenue.today.toFixed(2) ?? 0}`,
               color: "text-green-600  bg-green-50",
             },
             {
               label: "Monthly Revenue",
-              value: `$${dashboard.revenue.this_month.toFixed(2)}`,
+              value: `$${dashboard.revenue.this_month.toFixed(2) ?? 0}`,
               color: "text-blue-600   bg-blue-50",
             },
             {
