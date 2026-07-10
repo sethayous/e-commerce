@@ -30,12 +30,14 @@ from uuid import UUID
 
 import numpy as np
 import pandas as pd
-from app.core.config.settings import settings
 from sklearn.metrics.pairwise import cosine_similarity
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import BehaviorEvent, EventType, Product
+from app.core.config.settings import settings
+from app.models.analytics.behavior_event import BehaviorEvent
+from app.models.catalog.product import Product
+from app.models.enums.analytics import EventType
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +78,10 @@ class RecommendationEngine:
             # Cold start – fall back to popular products
             return await self._popular_products(limit)
 
-        cf_recs = await self._collaborative_filter(user_id, limit)
+        cf_recs = await self._collaborative_filter(
+            user_id,
+            limit,
+        )
         if not cf_recs:
             return await self._popular_products(limit)
         return cf_recs
@@ -91,7 +96,10 @@ class RecommendationEngine:
             return cached
 
         # Products in same category, sorted by purchase frequency
-        product = await self._db.get(Product, product_id)
+        product = await self._db.get(
+            Product,
+            product_id,
+        )
         if not product:
             return []
 
@@ -101,7 +109,7 @@ class RecommendationEngine:
             .where(
                 Product.category_id == product.category_id,
                 Product.id != product_id,
-                Product.is_active == True,
+                Product.is_active,
                 BehaviorEvent.event_type == EventType.PURCHASE,
             )
             .group_by(Product.id)
@@ -116,7 +124,11 @@ class RecommendationEngine:
             }
             for row in result.all()
         ]
-        await self._cache_set(cache_key, recs, ttl=300)
+        await self._cache_set(
+            cache_key,
+            recs,
+            ttl=300,
+        )
         return recs
 
     # ── Strategies ────────────────────────────────────────────────────────────
@@ -198,7 +210,13 @@ class RecommendationEngine:
 
         # Build DataFrame
         df = pd.DataFrame(
-            rows, columns=["user_id", "product_id", "event_type", "count"]
+            rows,
+            columns=[
+                "user_id",
+                "product_id",
+                "event_type",
+                "count",
+            ],
         )
         df["weight"] = df["event_type"].map(EVENT_WEIGHTS).fillna(1.0)
         df["score"] = df["count"] * df["weight"]
@@ -208,7 +226,11 @@ class RecommendationEngine:
             df.groupby(["user_id", "product_id"])["score"]
             .sum()
             .reset_index()
-            .pivot(index="user_id", columns="product_id", values="score")
+            .pivot(
+                index="user_id",
+                columns="product_id",
+                values="score",
+            )
             .fillna(0)
         )
 

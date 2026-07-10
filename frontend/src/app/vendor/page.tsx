@@ -218,22 +218,22 @@ export default function VendorDashboardPage() {
           {[
             {
               label: "Today's Revenue",
-              value: `$${dashboard.revenue.today.toFixed(2) ?? 0}`,
+              value: `$${(dashboard?.revenue?.today ?? 0).toFixed(2)}`,
               color: "text-green-600  bg-green-50",
             },
             {
               label: "Monthly Revenue",
-              value: `$${dashboard.revenue.this_month.toFixed(2) ?? 0}`,
+              value: `$${(dashboard?.revenue?.this_month ?? 0).toFixed(2)}`,
               color: "text-blue-600   bg-blue-50",
             },
             {
               label: "Total Orders",
-              value: dashboard.orders.total,
+              value: dashboard?.orders?.total ?? 0,
               color: "text-purple-600 bg-purple-50",
             },
             {
               label: "Active Products",
-              value: dashboard.products.total,
+              value: dashboard?.products?.total ?? 0,
               color: "text-orange-600 bg-orange-50",
             },
           ].map(({ label, value, color }) => (

@@ -41,10 +41,17 @@ export const useAuthStore = create<AuthState>()(
         set({ isLoading: true, error: null });
         try {
           const tokens = await api.auth.login(payload);
-          if (typeof window !== "undefined")
-            localStorage.setItem("access_token", tokens.access_token);
+
+          // api.auth.login() already called setTokens()
+          // No need to touch localStorage here.
+
           const user = await api.auth.me();
-          set({ user, accessToken: tokens.access_token, isLoading: false });
+
+          set({
+            user,
+            accessToken: tokens.access_token,
+            isLoading: false,
+          });
         } catch (err: any) {
           set({ isLoading: false, error: err.message ?? "Login failed" });
           throw err;
@@ -89,8 +96,6 @@ export const useAuthStore = create<AuthState>()(
         const { accessToken } = get();
         if (!accessToken) return;
         hydrateTokens(accessToken);
-        if (typeof window !== "undefined")
-          localStorage.setItem("access_token", accessToken);
         try {
           const user = await api.auth.me();
           set({ user });
@@ -112,8 +117,6 @@ export const useAuthStore = create<AuthState>()(
         state?.setHasHydrated(true);
         if (state?.accessToken) {
           hydrateTokens(state.accessToken);
-          if (typeof window !== "undefined")
-            localStorage.setItem("access_token", state.accessToken);
         }
       },
     },

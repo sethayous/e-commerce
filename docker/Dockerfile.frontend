@@ -12,7 +12,7 @@
 # `npm install` locally and commit package-lock.json, you
 # can switch back to `npm ci --frozen-lockfile` for reproducible builds.
 
-FROM node:26-alpine3.24 AS base
+FROM node:24.18-alpine AS base
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN apk add --no-cache libc6-compat
@@ -47,7 +47,7 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
 ARG NEXT_PUBLIC_API_URL
-ARG NEXT_PUBLIC_APP_NAME="Smart E-Commerce"
+ARG NEXT_PUBLIC_APP_NAME="PsaKhmer Smart E-Commerce"
 
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL \
     NEXT_PUBLIC_APP_NAME=$NEXT_PUBLIC_APP_NAME

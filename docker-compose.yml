@@ -1,4 +1,3 @@
-
 # ════════════════════════════════════════════════════════════════════
 # Smart E-Commerce Platform – Docker Compose (Development)
 # ════════════════════════════════════════════════════════════════════
@@ -18,7 +17,7 @@
 #   docker compose logs -f api
 #   docker compose exec api alembic upgrade head
 
-name: ecommerce
+name: psakhmer
 
 x-api-env: &api-env
   APP_ENV: ${APP_ENV:-development}
@@ -45,9 +44,8 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile.api
-      target: development
     volumes:
-      - ./app:/app/app          # hot-reload in dev
+      - ./app:/app/app # hot-reload in dev
     ports:
       - "8000:8000"
     environment:
@@ -77,8 +75,7 @@ services:
   worker:
     build:
       context: .
-      dockerfile: docker/Dockerfile.api
-      target: development
+      dockerfile: docker/Dockerfile.worker
     volumes:
       - ./app:/app/app
     environment:
@@ -98,8 +95,7 @@ services:
   beat:
     build:
       context: .
-      dockerfile: docker/Dockerfile.api
-      target: development
+      dockerfile: docker/Dockerfile.beat
     volumes:
       - ./app:/app/app
     environment:
@@ -116,8 +112,7 @@ services:
   ml-worker:
     build:
       context: .
-      dockerfile: docker/Dockerfile.api
-      target: development
+      dockerfile: docker/Dockerfile.ml
     volumes:
       - ./app:/app/app
     environment:
@@ -130,7 +125,7 @@ services:
         --loglevel=info
         --concurrency=1
         --queues=ml
-    profiles: ["ml"]   # opt-in: docker compose --profile ml up
+    profiles: ["ml"] # opt-in: docker compose --profile ml up
     restart: unless-stopped
 
   # ── Next.js Frontend ─────────────────────────────────────────────
@@ -138,10 +133,9 @@ services:
     build:
       context: ./frontend
       dockerfile: ../docker/Dockerfile.frontend
-      target: development
     volumes:
       - ./frontend:/app
-      - /app/node_modules          # anonymous volume keeps container node_modules
+      - /app/node_modules # anonymous volume keeps container node_modules
       - /app/.next
     ports:
       - "3000:3000"
@@ -156,7 +150,7 @@ services:
 
   # ── PostgreSQL ───────────────────────────────────────────────────
   postgres:
-    image: postgres:16-alpine
+    image: postgres:latest
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-ecommerce}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
@@ -167,7 +161,11 @@ services:
     ports:
       - "5432:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-ecommerce}"]
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-ecommerce}",
+        ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -175,7 +173,7 @@ services:
 
   # ── Redis ────────────────────────────────────────────────────────
   redis:
-    image: redis:7-alpine
+    image: redis:latest
     command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru
     volumes:
       - redis_data:/data
@@ -198,7 +196,7 @@ services:
       - rabbitmq_data:/var/lib/rabbitmq
     ports:
       - "5672:5672"
-      - "15672:15672"    # management UI
+      - "15672:15672" # management UI
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "ping"]
       interval: 15s
@@ -218,12 +216,13 @@ services:
     ports:
       - "9200:9200"
     healthcheck:
-      test: ["CMD-SHELL", "curl -f http://localhost:9200/_cluster/health || exit 1"]
+      test:
+        ["CMD-SHELL", "curl -f http://localhost:9200/_cluster/health || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 5
     restart: unless-stopped
-    profiles: ["search"]   # opt-in: docker compose --profile search up
+    profiles: ["search"] # opt-in: docker compose --profile search up
 
   # ── Nginx Reverse Proxy ──────────────────────────────────────────
   nginx:

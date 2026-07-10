@@ -7,7 +7,10 @@ from app.core.database.session import get_db
 from app.ml.recommenders.engine import RecommendationEngine
 from app.schemas.recommendation import RecommendationResponse
 
-router = APIRouter(prefix="/recommendations", tags=["Recommendations"])
+router = APIRouter(
+    prefix="/recommendations",
+    tags=["Recommendations"],
+)
 
 
 @router.get(
@@ -20,5 +23,13 @@ async def get_recommendations(
     db: AsyncSession = Depends(get_db),
 ):
     engine = RecommendationEngine(db)
-    recs = await engine.get_recommendations(user_id=None, limit=limit)
-    return RecommendationResponse(recommendations=recs, count=len(recs))
+    recs = await engine.get_recommendations(
+        user_id=None,
+        limit=limit,
+    )
+    return RecommendationResponse(
+        recommendations=recs,
+        count=len(
+            recs,
+        ),
+    )
