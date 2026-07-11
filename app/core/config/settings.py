@@ -131,9 +131,7 @@ class Settings(BaseSettings):
 
     # ── Recommendation Engine ─────────────────────────────────────────────────
     RECOMMENDATION_BATCH_SIZE: int = 10
-    MIN_INTERACTIONS_FOR_CF: int = (
-        5  # min events before collaborative filtering kicks in
-    )
+    MIN_INTERACTIONS_FOR_CF: int = 5
 
     # ── Logging ───────────────────────────────────────────────────────────────
     LOG_LEVEL: str = "INFO"
@@ -144,6 +142,7 @@ class Settings(BaseSettings):
 
     # ── Backend ──────────────────────────────────────────────────────────────
     BACKEND_URL: str = "http://localhost:8000"
+
 
 @lru_cache
 def get_settings() -> Settings:

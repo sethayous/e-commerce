@@ -4,6 +4,7 @@ import { Pagination } from "@/src/components/ui/pagination";
 import Link from "next/link";
 
 interface SearchParams {
+  [key: string]: string | undefined;
   q?: string;
   category_id?: string;
   min_price?: string;

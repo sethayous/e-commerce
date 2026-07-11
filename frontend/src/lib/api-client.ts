@@ -40,20 +40,30 @@ let _refreshingPromise: Promise<string> | null = null;
 export function setTokens(access: string, refresh: string) {
   _accessToken = access;
   _refreshToken = refresh;
-  if (typeof window !== "undefined")
+
+  if (typeof window !== "undefined") {
+    localStorage.setItem("access_token", access);
     localStorage.setItem("refresh_token", refresh);
+  }
 }
 
 export function clearTokens() {
   _accessToken = null;
   _refreshToken = null;
-  if (typeof window !== "undefined") localStorage.removeItem("refresh_token");
+
+  if (typeof window !== "undefined") {
+    localStorage.removeItem("access_token");
+    localStorage.removeItem("refresh_token");
+  }
 }
 
-export function hydrateTokens(access: string) {
-  _accessToken = access;
-  if (typeof window !== "undefined")
+export function hydrateTokens(access?: string) {
+  if (typeof window !== "undefined") {
+    _accessToken = access ?? localStorage.getItem("access_token");
     _refreshToken = localStorage.getItem("refresh_token");
+  } else {
+    _accessToken = access ?? null;
+  }
 }
 
 // ── Core fetch ────────────────────────────────────────────────────────────────

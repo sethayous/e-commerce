@@ -5,7 +5,7 @@
 # ════════════════════════════════════════════════════════════════════
 set -e
 
-echo "🚀 Starting Smart E-Commerce API..."
+echo "🚀 Starting PsaKhmer Smart E-Commerce API..."
 echo "   Environment: ${APP_ENV:-development}"
 echo "   Python:      $(python --version)"
 
