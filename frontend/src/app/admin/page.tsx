@@ -1,21 +1,18 @@
-"use client";
-
 import { Suspense } from "react";
-import AdminDashboardClient from "./AdminDashboardClient";
-import type { AdminTab } from "@/src/types/admin";
+import type { Metadata } from "next";
+import { AdminDashboard } from "@/src/components/admin/admin-dashboard";
 
-export const dynamic = "force-dynamic";
+// A nice side effect of splitting the client logic out into AdminDashboard:
+// this route file can now be a Server Component and export metadata,
+// which the original 'use client' page.tsx couldn't do.
+export const metadata: Metadata = {
+  title: "Admin Panel",
+};
 
-export default async function Page({
-  searchParams,
-}: {
-  searchParams: Promise<{ tab?: AdminTab }>;
-}) {
-  const params = await searchParams;
-
+export default function AdminPage() {
   return (
-    <Suspense fallback={<div>Loading...</div>}>
-      <AdminDashboardClient initialTab={params.tab ?? "overview"} />
+    <Suspense fallback={<div>Loading admin dashboard...</div>}>
+      <AdminDashboard />
     </Suspense>
   );
 }

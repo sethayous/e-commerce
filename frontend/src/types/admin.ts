@@ -1,44 +1,57 @@
-import { z } from "zod";
+// Shared types for the admin dashboard feature.
+// Keeping these in one place means the API layer, hooks, and components
+// all agree on the exact same shape instead of drifting apart over time.
 
-export type AdminTab =
-  | "overview"
-  | "vendors"
-  | "create-vendor"
-  | "store-reports";
+/** The four sections of the admin dashboard, driven by the ?tab= URL param. */
+export type AdminTab = 'overview' | 'vendors' | 'create-vendor' | 'store-reports'
 
-export const vendorSchema = z.object({
-  full_name: z.string().min(2, "Required"),
-  username: z
-    .string()
-    .min(3)
-    .max(30)
-    .regex(/^[a-zA-Z0-9_]+$/, "Letters, numbers, _ only"),
-  email: z.string().email("Valid email required"),
-  password: z
-    .string()
-    .min(8)
-    .regex(/[A-Z]/, "Needs uppercase")
-    .regex(/[0-9]/, "Needs number"),
-  phone: z.string().optional(),
-});
+/** Platform-wide KPI numbers shown in the header cards. */
+export interface PlatformStats {
+  vendors: number
+  customers: number
+  products: number
+  revenue_30d: number
+  orders_30d: number
+}
 
-export type VendorForm = z.infer<typeof vendorSchema>;
+/** One row in the store-reports list: a per-vendor revenue summary. */
+export interface StoreReport {
+  vendor_id: string
+  vendor_name: string
+  revenue: number
+  product_count: number
+  order_count: number
+}
 
-export const ADMIN_TABS = [
-  {
-    key: "overview",
-    label: "Overview",
-  },
-  {
-    key: "vendors",
-    label: "Vendors",
-  },
-  {
-    key: "create-vendor",
-    label: "+ Create Vendor",
-  },
-  {
-    key: "store-reports",
-    label: "Store Reports",
-  },
-] as const;
+/** A single day's revenue point, used in the drill-down mini bar chart. */
+export interface DailyRevenuePoint {
+  date: string
+  revenue: number
+}
+
+/** A best-selling product entry within a store's drill-down detail. */
+export interface TopProduct {
+  name: string
+  revenue: number
+}
+
+/** Drill-down detail shown when a store-report row is expanded. */
+export interface StoreDetail {
+  daily_revenue: DailyRevenuePoint[]
+  top_products: TopProduct[]
+}
+
+/** A vendor account as returned by the admin vendors endpoint. */
+export interface Vendor {
+  id: string
+  full_name: string
+  email: string
+  is_active: boolean
+  username?: string
+  phone?: string
+}
+
+/** Raw shape of GET /admin/vendors — paginated, so results live under `items`. */
+export interface VendorListResponse {
+  items: Vendor[]
+}
