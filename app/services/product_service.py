@@ -7,6 +7,7 @@ slug generation, Elasticsearch indexing, and inventory seeding.
 
 from __future__ import annotations
 
+import logging
 import re
 import unicodedata
 from uuid import UUID
@@ -19,6 +20,8 @@ from app.models.enums.user import UserRole
 from app.models.inventory.inventory import Inventory
 from app.repositories.product_repository import ProductRepository
 from app.schemas.product import ProductCreateRequest, ProductUpdateRequest
+
+logger = logging.getLogger(__name__)
 
 
 def _slugify(text: str) -> str:
@@ -118,37 +121,41 @@ class ProductService:
         return inventory
 
     async def _index_product(self, product: Product) -> None:
+        from app.services.search_service import build_product_document, index_product
+
         try:
-            import httpx
+            product = await self._repo.get_with_details(product.id)
 
-            from app.core.config.settings import settings
+            document = build_product_document(product)
 
-            doc = {
-                "id": str(product.id),
-                "name": product.name,
-                "slug": product.slug,
-                "description": product.description or "",
-                "sku": product.sku,
-                "base_price": float(product.base_price),
-                "is_active": product.is_active,
-            }
-            async with httpx.AsyncClient(timeout=1.0) as client:
-                await client.put(
-                    f"{settings.ELASTICSEARCH_URL}/{settings.ELASTICSEARCH_PRODUCT_INDEX}/_doc/{product.id}",
-                    json=doc,
+            success = await index_product(document)
+
+            if not success:
+                logger.warning(
+                    "Failed to index product %s",
+                    product.id,
                 )
+
         except Exception:
-            pass
+            logger.exception(
+                "Unexpected error indexing product %s",
+                product.id,
+            )
 
     async def _deindex_product(self, product_id: UUID) -> None:
+        from app.services.search_service import delete_product
+
         try:
-            import httpx
+            success = await delete_product(product_id)
 
-            from app.core.config.settings import settings
-
-            async with httpx.AsyncClient(timeout=1.0) as client:
-                await client.delete(
-                    f"{settings.ELASTICSEARCH_URL}/{settings.ELASTICSEARCH_PRODUCT_INDEX}/_doc/{product_id}"
+            if not success:
+                logger.warning(
+                    "Failed to remove product %s from Elasticsearch",
+                    product_id,
                 )
+
         except Exception:
-            pass
+            logger.exception(
+                "Unexpected error deleting product %s",
+                product_id,
+            )

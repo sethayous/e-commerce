@@ -16,6 +16,7 @@ Architecture note:
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 from uuid import UUID
@@ -23,6 +24,7 @@ from uuid import UUID
 import httpx
 
 from app.core.config.settings import settings
+from app.models.catalog.product import Product
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +98,36 @@ def _get_client() -> httpx.AsyncClient:
     return httpx.AsyncClient(base_url=ES_BASE, timeout=10.0)
 
 
+def build_product_document(product: Product) -> dict[str, Any]:
+
+    primary_image = next(
+        (img.url for img in product.images if img.is_primary),
+        product.images[0].url if product.images else None,
+    )
+
+    return {
+        "id": str(product.id),
+        "name": product.name,
+        "slug": product.slug,
+        "description": product.description or "",
+        "short_description": product.short_description or "",
+        "sku": product.sku,
+        "category_id": str(product.category_id),
+        "category_name": product.category.name if product.category else "",
+        "vendor_id": str(product.vendor_id),
+        "base_price": float(product.base_price),
+        "sale_price": (float(product.sale_price) if product.sale_price else None),
+        "is_active": product.is_active,
+        "is_featured": product.is_featured,
+        "average_rating": float(product.average_rating),
+        "review_count": product.review_count,
+        "view_count": product.view_count,
+        "attributes": product.attributes,
+        "primary_image_url": primary_image,
+        "created_at": product.created_at.isoformat(),
+    }
+
+
 # ── Index management ──────────────────────────────────────────────────────────
 async def create_product_index(recreate: bool = False) -> bool:
     """
@@ -159,8 +191,6 @@ async def bulk_index_products(docs: list[dict[str, Any]]) -> tuple[int, int]:
         lines: list[str] = []
         for doc in docs:
             lines.append(f'{{"index": {{"_id": "{doc["id"]}"}}}}\n')
-            import json
-
             lines.append(json.dumps(doc) + "\n")
         body = "".join(lines)
 
