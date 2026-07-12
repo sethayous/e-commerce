@@ -125,7 +125,6 @@ services:
         --loglevel=info
         --concurrency=1
         --queues=ml
-    profiles: ["ml"] # opt-in: docker compose --profile ml up
     restart: unless-stopped
 
   # ── Next.js Frontend ─────────────────────────────────────────────
@@ -222,21 +221,20 @@ services:
       timeout: 10s
       retries: 5
     restart: unless-stopped
-    profiles: ["search"] # opt-in: docker compose --profile search up
 
   # ── Nginx Reverse Proxy ──────────────────────────────────────────
-  nginx:
-    image: nginx:1.26-alpine
-    volumes:
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-      - ./nginx/conf.d:/etc/nginx/conf.d:ro
-    ports:
-      - "80:80"
-    depends_on:
-      - api
-      - frontend
-    restart: unless-stopped
-    profiles: ["nginx"]
+  # nginx:
+  #   image: nginx:1.26-alpine
+  #   volumes:
+  #     - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+  #     - ./nginx/conf.d:/etc/nginx/conf.d:ro
+  #   ports:
+  #     - "80:80"
+  #   depends_on:
+  #     - api
+  #     - frontend
+  #   restart: unless-stopped
+  #   profiles: ["nginx"]
 
 volumes:
   postgres_data:

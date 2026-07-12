@@ -12,10 +12,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libpq-dev \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements/ml.txt .
+COPY requirements/ml.txt /app/requirements/ml.txt
 
 RUN pip install --upgrade pip \
- && pip install --no-cache-dir -r ml.txt
+ && pip install --no-cache-dir -r /app/requirements/ml.txt
 
 COPY . .
 
