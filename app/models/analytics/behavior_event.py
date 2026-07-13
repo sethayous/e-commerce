@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Optional
 
 from sqlalchemy import UUID, DateTime, Enum, ForeignKey, Index, String, func
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.mutable import MutableList
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database.session import Base
@@ -17,6 +18,7 @@ from app.models.enums.analytics import EventType
 
 if TYPE_CHECKING:
     from app.models.auth.user import User
+    from app.models.catalog.product import Product
 
 
 class BehaviorEvent(Base):
@@ -44,11 +46,15 @@ class BehaviorEvent(Base):
         ForeignKey("products.id", ondelete="SET NULL")
     )
     event_type: Mapped[EventType] = mapped_column(Enum(EventType), nullable=False)
-    event_data: Mapped[Optional[dict]] = mapped_column(
-        "metadata", JSONB
+    event_data: Mapped[list[dict]] = mapped_column(
+        MutableList.as_mutable(JSONB),
+        default=list,
     )  # search query, referrer, etc.
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
 
     user: Mapped[Optional["User"]] = relationship(back_populates="behavior_events")
+    product: Mapped[Optional["Product"]] = relationship(
+        back_populates="behavior_events"
+    )

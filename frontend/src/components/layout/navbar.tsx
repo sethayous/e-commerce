@@ -105,7 +105,7 @@ export function Navbar() {
             <Package className="w-5 h-5 text-white" />
           </div>
           <span className="font-bold text-lg text-gray-900 dark:text-white hidden sm:block">
-            SmartShop
+            PhsarKhmer
           </span>
           {isAdmin && (
             <span className="text-xs bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400 px-1.5 py-0.5 rounded font-semibold">

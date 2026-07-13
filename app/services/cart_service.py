@@ -16,7 +16,9 @@ from sqlalchemy.orm import selectinload
 from app.core.exceptions.http import NotFoundException, ValidationException
 from app.models.cart.cart import Cart
 from app.models.cart.cart_item import CartItem
+from app.models.catalog import product_variant
 from app.models.catalog.product import Product
+from app.models.catalog.product_variant import ProductVariant
 from app.models.marketing.coupon import Coupon
 from app.schemas.cart import CartItemRequest
 
@@ -94,13 +96,13 @@ class CartService:
         prod_result = await self._db.execute(
             select(Product)
             .where(Product.id == payload.product_id, Product.is_active)
-            .options(selectinload(Product.inventory))
+            .options(selectinload(ProductVariant.inventory))
         )
         product = prod_result.scalar_one_or_none()
         if not product:
             raise NotFoundException("Product", payload.product_id)
 
-        inventory = product.inventory
+        inventory = product_variant.inventory
         available = inventory.quantity_available if inventory else 0
         if available < payload.quantity:
             from app.core.exceptions.http import InsufficientStockException

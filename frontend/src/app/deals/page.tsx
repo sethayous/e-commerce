@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { api } from "@/src/lib/api-client";
 import { ProductCard } from "@/src/components/features/product-card";
 
-export const metadata: Metadata = { title: "Deals & Offers – SmartShop" };
+export const metadata: Metadata = { title: "Deals & Offers – PhsarKhmer" };
 export const revalidate = 120;
 
 async function getDeals() {

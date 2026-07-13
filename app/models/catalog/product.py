@@ -6,17 +6,21 @@ from typing import TYPE_CHECKING, Optional
 
 from sqlalchemy import UUID, Boolean, ForeignKey, Index, Integer, Numeric, String, Text
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.mutable import MutableList
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database.session import Base
 from app.models.mixins.timestamp import TimestampMixin
 
 if TYPE_CHECKING:
+    from app.models.analytics.behavior_event import BehaviorEvent
+    from app.models.auth.user import User
+    from app.models.cart.cart_item import CartItem
     from app.models.catalog.category import Category
     from app.models.catalog.product_image import ProductImage
     from app.models.catalog.product_variant import ProductVariant
     from app.models.catalog.review import Review
-    from app.models.inventory.inventory import Inventory
+    from app.models.orders.order_item import OrderItem
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -54,8 +58,9 @@ class Product(TimestampMixin, Base):
     is_featured: Mapped[bool] = mapped_column(Boolean, default=False)
     meta_title: Mapped[Optional[str]] = mapped_column(String(255))
     meta_description: Mapped[Optional[str]] = mapped_column(String(500))
-    attributes: Mapped[Optional[dict]] = mapped_column(
-        JSONB
+    attributes: Mapped[list[dict]] = mapped_column(
+        MutableList.as_mutable(JSONB),
+        default=list,
     )  # flexible product attributes
     average_rating: Mapped[Decimal] = mapped_column(
         Numeric(3, 2), default=Decimal("0.00")
@@ -70,7 +75,12 @@ class Product(TimestampMixin, Base):
     images: Mapped[list["ProductImage"]] = relationship(
         back_populates="product", cascade="all, delete-orphan"
     )
-    inventory: Mapped[Optional["Inventory"]] = relationship(
-        back_populates="product", uselist=False
-    )
     reviews: Mapped[list["Review"]] = relationship(back_populates="product")
+    cart_items: Mapped[list["CartItem"]] = relationship(back_populates="product")
+    order_items: Mapped[list["OrderItem"]] = relationship(back_populates="product")
+    behavior_events: Mapped[list["BehaviorEvent"]] = relationship(
+        back_populates="product"
+    )
+    vendor: Mapped["User"] = relationship(
+        foreign_keys=[vendor_id], back_populates="products"
+    )

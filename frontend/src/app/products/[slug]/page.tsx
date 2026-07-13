@@ -14,7 +14,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   try {
     const p = await api.products.get(slug);
     return {
-      title: `${p.name} – SmartShop`,
+      title: `${p.name} – PhsarKhmer`,
       description: p.short_description ?? "",
     };
   } catch {

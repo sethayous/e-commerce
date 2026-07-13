@@ -29,7 +29,8 @@ from app.core.exceptions.http import (
 )
 from app.models.cart.cart import Cart
 from app.models.cart.cart_item import CartItem
-from app.models.catalog.product import Product
+from app.models.catalog import product_variant
+from app.models.catalog.product_variant import ProductVariant
 from app.models.enums.order import OrderStatus
 from app.models.inventory.inventory import Inventory
 from app.models.orders.order import Order
@@ -171,7 +172,7 @@ class OrderService:
             .options(
                 selectinload(Cart.items)
                 .selectinload(CartItem.product)
-                .selectinload(Product.inventory)
+                .selectinload(ProductVariant.inventory)
             )
         )
         return result.scalar_one_or_none()
@@ -184,7 +185,7 @@ class OrderService:
         line_items = []
         for cart_item in items:
             product = cart_item.product
-            inventory = product.inventory
+            inventory = product_variant.inventory
 
             if not inventory or inventory.quantity_available < cart_item.quantity:
                 available = inventory.quantity_available if inventory else 0

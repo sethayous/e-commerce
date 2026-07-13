@@ -17,6 +17,7 @@ from .catalog.product_image import ProductImage
 from .catalog.product_variant import ProductVariant
 from .catalog.review import Review
 from .enums.analytics import EventType
+from .enums.inventory import InventoryTransactionType
 from .enums.order import OrderStatus
 from .enums.payment import PaymentProvider, PaymentStatus
 
@@ -25,6 +26,7 @@ from .enums.user import UserRole
 
 # Inventory
 from .inventory.inventory import Inventory
+from .inventory.inventory_transaction import InventoryTransaction
 
 # Marketing
 from .marketing.coupon import Coupon
@@ -51,6 +53,8 @@ __all__ = [
     "Cart",
     "CartItem",
     "Inventory",
+    "InventoryTransaction",
+    "InventoryTransactionType",
     "Order",
     "OrderItem",
     "Payment",

@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Optional
 
 from sqlalchemy import UUID, Enum, ForeignKey, Numeric, String
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.mutable import MutableList
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database.session import Base
@@ -43,8 +44,9 @@ class Payment(TimestampMixin, Base):
     refunded_amount: Mapped[Decimal] = mapped_column(
         Numeric(12, 2), default=Decimal("0.00")
     )
-    gateway_data: Mapped[Optional[dict]] = mapped_column(
-        "metadata", JSONB
+    gateway_data: Mapped[list[dict]] = mapped_column(
+        MutableList.as_mutable(JSONB),
+        default=list,
     )  # gateway-specific data
 
     order: Mapped["Order"] = relationship(back_populates="payment")

@@ -14,6 +14,7 @@ from app.models.mixins.timestamp import TimestampMixin
 
 if TYPE_CHECKING:
     from app.models.auth.user import User
+    from app.models.marketing.coupon import Coupon
     from app.models.orders.order_item import OrderItem
     from app.models.payments.payment import Payment
     from app.models.shipping.shipment import Shipment
@@ -41,6 +42,11 @@ class Order(TimestampMixin, Base):
 
     # Pricing snapshot
     subtotal: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    coupon_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        ForeignKey("coupons.id", ondelete="SET NULL"),
+        index=True,
+    )
+    coupon_code: Mapped[Optional[str]] = mapped_column(String(50))
     discount_amount: Mapped[Decimal] = mapped_column(
         Numeric(12, 2), default=Decimal("0.00")
     )
@@ -53,7 +59,6 @@ class Order(TimestampMixin, Base):
     # Shipping address snapshot (denormalized for immutability)
     shipping_address: Mapped[dict] = mapped_column(JSONB, nullable=False)
     notes: Mapped[Optional[str]] = mapped_column(Text)
-    coupon_code: Mapped[Optional[str]] = mapped_column(String(50))
 
     user: Mapped["User"] = relationship(back_populates="orders")
     items: Mapped[list["OrderItem"]] = relationship(
@@ -65,3 +70,4 @@ class Order(TimestampMixin, Base):
     shipment: Mapped[Optional["Shipment"]] = relationship(
         back_populates="order", uselist=False
     )
+    coupon: Mapped[Optional["Coupon"]] = relationship(back_populates="orders")

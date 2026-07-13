@@ -17,9 +17,11 @@ from app.models.mixins.timestamp import TimestampMixin
 
 if TYPE_CHECKING:
     from app.models.analytics.behavior_event import BehaviorEvent
+    from app.models.analytics.chatbot_conversation import ChatbotConversation
     from app.models.auth.address import Address
     from app.models.auth.refresh_token import RefreshToken
     from app.models.cart.cart import Cart
+    from app.models.catalog.product import Product
     from app.models.catalog.review import Review
     from app.models.orders.order import Order
 
@@ -58,3 +60,9 @@ class User(TimestampMixin, Base):
         back_populates="user", cascade="all, delete-orphan"
     )
     behavior_events: Mapped[list["BehaviorEvent"]] = relationship(back_populates="user")
+    chatbot_conversations: Mapped[list["ChatbotConversation"]] = relationship(
+        back_populates="user"
+    )
+    products: Mapped[list["Product"]] = relationship(
+        foreign_keys="Product.vendor_id", back_populates="vendor"
+    )

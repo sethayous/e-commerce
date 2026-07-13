@@ -57,7 +57,7 @@ export default function RegisterPage() {
   async function onSubmit(data: FormData) {
     try {
       await authRegister(data);
-      toast.success("Account created! Welcome to SmartShop.");
+      toast.success("Account created! Welcome to PhsarKhmer.");
       router.push("/");
     } catch (e: any) {
       toast.error(e.message ?? "Registration failed");
