@@ -1,23 +1,29 @@
 #!/usr/bin/env python3
 """
-Seeds discount coupons.
+Seeds the fixed set of promotional coupons.
 
-Standalone:  python scripts/seed_coupons.py
-As a module: from seed_coupons import seed_coupons, COUPONS
+Coupons are "idempotent" data, just like categories: WELCOME10 should only
+ever exist once. Re-running this looks each one up by its code first and
+only inserts the ones that are missing.
 """
 
 from __future__ import annotations
+
+# --- Make the repo root importable (so `app.*` imports below resolve) -----
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import asyncio
 from decimal import Decimal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from utils import get_engine_and_factory, print_step
-
 from app.models.marketing.coupon import Coupon
+from utils import build_engine_and_factory, get_existing_coupon_codes, step, success
 
-COUPONS = [
+COUPONS: list[dict] = [
     {
         "code": "WELCOME10",
         "description": "10% off first order",
@@ -46,22 +52,33 @@ COUPONS = [
 
 
 async def seed_coupons(session: AsyncSession) -> list[Coupon]:
-    """Create all coupons and return them."""
-    print_step("🎟️  Creating coupons…")
-    coupons = [Coupon(**cdata) for cdata in COUPONS]
-    session.add_all(coupons)
+    """Ensure every coupon in COUPONS exists; return the newly created ones."""
+    step("🎟️  Checking coupons…")
+
+    existing_codes = await get_existing_coupon_codes(session)
+
+    created = 0
+    new_coupons: list[Coupon] = []
+    for cdata in COUPONS:
+        if cdata["code"] in existing_codes:
+            continue
+        coupon = Coupon(**cdata)
+        session.add(coupon)
+        new_coupons.append(coupon)
+        created += 1
+
     await session.flush()
-    return coupons
+    success(f"Coupons ready ({created} created, {len(COUPONS) - created} already existed).")
+    return new_coupons
 
 
-async def main() -> None:
-    engine, factory = get_engine_and_factory()
+async def _run_standalone() -> None:
+    engine, factory = build_engine_and_factory()
     async with factory() as session:
         await seed_coupons(session)
         await session.commit()
     await engine.dispose()
-    print(f"✅ {len(COUPONS)} coupons seeded.")
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    asyncio.run(_run_standalone())
