@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models.catalog.product import Product
+from app.models.catalog.product_variant import ProductVariant
 from app.repositories.base import BaseRepository
 
 
@@ -23,7 +24,7 @@ class ProductRepository(BaseRepository[Product]):
                 selectinload(Product.images),
                 selectinload(Product.variants),
                 selectinload(Product.category),
-                selectinload(Product.inventory),
+                selectinload(ProductVariant.inventory),
             )
         )
         return result.scalar_one_or_none()
@@ -36,7 +37,7 @@ class ProductRepository(BaseRepository[Product]):
                 selectinload(Product.images),
                 selectinload(Product.variants),
                 selectinload(Product.category),
-                selectinload(Product.inventory),
+                selectinload(ProductVariant.inventory),
                 selectinload(Product.reviews),
             )
         )
@@ -93,7 +94,7 @@ class ProductRepository(BaseRepository[Product]):
             options=[
                 selectinload(Product.images),
                 selectinload(Product.variants),
-                selectinload(Product.inventory),
+                selectinload(ProductVariant.inventory),
             ],
         )
 

@@ -60,6 +60,8 @@ export default function CheckoutPage() {
     defaultValues: { payment_provider: "stripe", country: "US" },
   });
 
+  const paymentProvider = watch("payment_provider");
+
   const subtotal =
     cart?.items.reduce(
       (acc, i) => acc + parseFloat(i.unit_price) * i.quantity,

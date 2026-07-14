@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Optional
 from sqlalchemy import (
     UUID,
     Boolean,
+    CheckConstraint,
     ForeignKey,
     Integer,
     String,
@@ -30,6 +31,10 @@ class Review(TimestampMixin, Base):
     __table_args__ = (
         UniqueConstraint(
             "user_id", "product_id", name="uq_one_review_per_user_product"
+        ),
+        CheckConstraint(
+            "rating BETWEEN 1 AND 5",
+            name="ck_reviews_rating_range",
         ),
     )
 

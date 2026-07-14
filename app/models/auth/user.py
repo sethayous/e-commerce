@@ -17,9 +17,11 @@ from app.models.mixins.timestamp import TimestampMixin
 
 if TYPE_CHECKING:
     from app.models.analytics.behavior_event import BehaviorEvent
+    from app.models.analytics.chatbot_conversation import ChatbotConversation
     from app.models.auth.address import Address
     from app.models.auth.refresh_token import RefreshToken
     from app.models.cart.cart import Cart
+    from app.models.catalog.product import Product
     from app.models.catalog.review import Review
     from app.models.orders.order import Order
 
@@ -51,10 +53,29 @@ class User(TimestampMixin, Base):
     addresses: Mapped[list["Address"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
-    orders: Mapped[list["Order"]] = relationship(back_populates="user")
-    cart: Mapped[Optional["Cart"]] = relationship(back_populates="user", uselist=False)
-    reviews: Mapped[list["Review"]] = relationship(back_populates="user")
+    orders: Mapped[list["Order"]] = relationship(
+        back_populates="user",
+        passive_deletes=True,
+    )
+
+    products: Mapped[list["Product"]] = relationship(
+        foreign_keys="Product.vendor_id",
+        back_populates="vendor",
+        passive_deletes=True,
+    )
+    cart: Mapped[Optional["Cart"]] = relationship(
+        back_populates="user",
+        uselist=False,
+        passive_deletes=True,
+    )
+    reviews: Mapped[list["Review"]] = relationship(
+        back_populates="user",
+        passive_deletes=True,
+    )
     refresh_tokens: Mapped[list["RefreshToken"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
     behavior_events: Mapped[list["BehaviorEvent"]] = relationship(back_populates="user")
+    chatbot_conversations: Mapped[list["ChatbotConversation"]] = relationship(
+        back_populates="user"
+    )

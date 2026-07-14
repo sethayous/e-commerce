@@ -17,7 +17,7 @@
 #   docker compose logs -f api
 #   docker compose exec api alembic upgrade head
 
-name: psakhmer
+name: phsarkhmer
 
 x-api-env: &api-env
   APP_ENV: ${APP_ENV:-development}
@@ -174,8 +174,8 @@ services:
   pgadmin:
     image: dpage/pgadmin4:latest
     environment:
-      PGADMIN_DEFAULT_EMAIL: admin@psakhmer.com
-      PGADMIN_DEFAULT_PASSWORD: Admin@PsaKhmer
+      PGADMIN_DEFAULT_EMAIL: admin@phsarkhmer.com
+      PGADMIN_DEFAULT_PASSWORD: Admin@PhsarKhmer
     ports:
       - "5050:80"
     depends_on:

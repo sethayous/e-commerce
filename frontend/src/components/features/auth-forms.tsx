@@ -55,7 +55,7 @@ export function LoginForm({
               <Package className="w-6 h-6 text-white" />
             </div>
             <span className="font-display font-bold text-xl text-gray-900 dark:text-white">
-              SmartShop
+              PhsarKhmer
             </span>
           </Link>
           <h1 className="text-2xl font-bold text-gray-900 dark:text-white">
@@ -183,7 +183,7 @@ export function RegisterForm() {
         password: data.password,
         full_name: data.full_name,
       });
-      toast.success("Account created! Welcome to SmartShop.");
+      toast.success("Account created! Welcome to PhsarKhmer.");
       router.push("/dashboard");
     } catch (err: any) {
       toast.error(err.message ?? "Registration failed.");
@@ -199,7 +199,7 @@ export function RegisterForm() {
               <Package className="w-6 h-6 text-white" />
             </div>
             <span className="font-display font-bold text-xl text-gray-900 dark:text-white">
-              SmartShop
+              PhsarKhmer
             </span>
           </Link>
           <h1 className="text-2xl font-bold text-gray-900 dark:text-white">

@@ -34,7 +34,7 @@ export function Footer() {
               <div className="w-8 h-8 bg-orange-500 rounded-lg flex items-center justify-center">
                 <Package className="w-5 h-5 text-white" />
               </div>
-              <span className="font-bold text-white">SmartShop</span>
+              <span className="font-bold text-white">PhsarKhmer</span>
             </Link>
             <p className="text-sm leading-relaxed text-gray-500">
               AI-powered shopping. Curated products, smart recommendations.
@@ -72,7 +72,7 @@ export function Footer() {
         </div>
         <div className="border-t border-gray-800 pt-6 flex flex-col sm:flex-row items-center justify-between gap-3">
           <p className="text-xs text-gray-600">
-            © {new Date().getFullYear()} SmartShop. All rights reserved.
+            © {new Date().getFullYear()} PhsarKhmer. All rights reserved.
           </p>
           <p className="text-xs text-gray-600">Built with FastAPI + Next.js</p>
         </div>
