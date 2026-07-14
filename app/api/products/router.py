@@ -1,322 +1,186 @@
-"""Products API — list, detail, CRUD, image upload, views."""
+"""Product, variant, image, and product-review endpoints."""
 
 from __future__ import annotations
 
-import logging
-import uuid as _uuid
+import uuid
 from decimal import Decimal
-from typing import Optional
+from pathlib import Path
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
-from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
+from app.api.common import paginated_payload
+from app.api.contracts import (
+    ProductImageUpdateRequest,
+    ProductVariantCreateRequest,
+    ProductVariantUpdateRequest,
+)
 from app.core.config.paths import PRODUCT_UPLOAD_DIR
-from app.core.config.settings import settings
 from app.core.database.session import get_db
 from app.core.exceptions.http import ValidationException
-from app.core.security.dependencies import CurrentUser, VendorUser
-from app.models.catalog.product import Product
-from app.models.catalog.product_image import ProductImage
-from app.models.enums.analytics import EventType
-from app.repositories.product_repository import ProductRepository
+from app.core.security.dependencies import VendorUser
 from app.schemas.common import PaginatedResponse
 from app.schemas.product import (
     ProductCreateRequest,
     ProductDetailResponse,
+    ProductImageResponse,
     ProductListItem,
     ProductUpdateRequest,
+    ProductVariantResponse,
 )
 from app.schemas.recommendation import RecommendationResponse
-from app.services.analytics_service import AnalyticsService
+from app.services.product_image_service import ProductImageService
 from app.services.product_service import ProductService
-
-logger = logging.getLogger(__name__)
+from app.services.product_variant_service import ProductVariantService
+from app.services.recommendation_service import RecommendationService
 
 router = APIRouter(prefix="/products", tags=["Products"])
+_ALLOWED_IMAGE_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
+_MAX_IMAGE_BYTES = 5 * 1024 * 1024
 
 
-def _safe_detail(product: Product) -> ProductDetailResponse:
-    """Build response without triggering lazy-load on unloaded relationships."""
-    images = []
-    try:
-        for img in product.images or []:
-            images.append(
-                {
-                    "id": str(img.id),
-                    "url": img.url,
-                    "alt_text": img.alt_text,
-                    "is_primary": img.is_primary,
-                    "sort_order": img.sort_order,
-                }
-            )
-    except Exception:
-        pass
-    return ProductDetailResponse(
-        id=product.id,
-        name=product.name,
-        slug=product.slug,
-        description=product.description,
-        short_description=product.short_description,
-        base_price=product.base_price,
-        sale_price=product.sale_price,
-        sku=product.sku,
-        average_rating=product.average_rating,
-        review_count=product.review_count,
-        view_count=product.view_count,
-        attributes=product.attributes,
-        images=images,
-        variants=[],
-        created_at=product.created_at,
-    )
-
-
-@router.get("/", response_model=PaginatedResponse, summary="List products")
+@router.get("", response_model=PaginatedResponse[ProductListItem])
 async def list_products(
-    q: Optional[str] = None,
-    category_id: Optional[UUID] = None,
-    min_price: Optional[Decimal] = None,
-    max_price: Optional[Decimal] = None,
-    is_featured: Optional[bool] = None,
+    q: str | None = Query(default=None, max_length=200),
+    category_id: UUID | None = None,
+    min_price: Decimal | None = Query(default=None, ge=0),
+    max_price: Decimal | None = Query(default=None, ge=0),
+    is_featured: bool | None = None,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
-    sort_by: str = Query(
-        default="created_at",
-        pattern="^(created_at|base_price|average_rating|view_count)$",
-    ),
+    sort_by: str = Query(default="created_at", pattern="^(created_at|base_price|average_rating|view_count)$"),
     sort_dir: str = Query(default="desc", pattern="^(asc|desc)$"),
     db: AsyncSession = Depends(get_db),
-) -> PaginatedResponse:
-    repo = ProductRepository(db)
-    result = await repo.search(
+):
+    if min_price is not None and max_price is not None and min_price > max_price:
+        raise ValidationException("min_price cannot exceed max_price")
+    result = await ProductService(db).search(
         query=q,
         category_id=category_id,
         min_price=min_price,
         max_price=max_price,
         is_featured=is_featured,
+        active_only=True,
         page=page,
         page_size=page_size,
         sort_by=sort_by,
         sort_dir=sort_dir,
     )
-    items = []
-    for p in result["items"]:
-        primary_image = None
-        try:
-            primary_image = next(
-                (img.url for img in p.images if img.is_primary),
-                next((img.url for img in p.images), None) if p.images else None,
-            )
-        except Exception:
-            logger.exception(
-                "Failed to resolve primary image for product %s",
-                p.id,
-            )
-        items.append(
-            ProductListItem(
-                id=p.id,
-                name=p.name,
-                slug=p.slug,
-                base_price=p.base_price,
-                sale_price=p.sale_price,
-                average_rating=p.average_rating,
-                review_count=p.review_count,
-                is_featured=p.is_featured,
-                primary_image=primary_image,
-            )
-        )
-    return PaginatedResponse(
-        items=items,
-        total=result["total"],
-        page=result["page"],
-        page_size=result["page_size"],
-        pages=result["pages"],
-    )
+    return paginated_payload(result, ProductListItem)
 
 
-@router.post(
-    "/",
-    response_model=ProductDetailResponse,
-    status_code=status.HTTP_201_CREATED,
-    summary="Create product (Vendor)",
-)
-async def create_product(
-    payload: ProductCreateRequest,
-    current_user: VendorUser,
-    db: AsyncSession = Depends(get_db),
-) -> ProductDetailResponse:
+@router.get("/slug/{slug}", response_model=ProductDetailResponse)
+async def get_product(slug: str, db: AsyncSession = Depends(get_db)):
+    return await ProductService(db).get_by_slug(slug, track_view=True)
+
+
+@router.post("", response_model=ProductDetailResponse, status_code=status.HTTP_201_CREATED)
+async def create_product(payload: ProductCreateRequest, current_user: VendorUser, db: AsyncSession = Depends(get_db)):
     service = ProductService(db)
     product = await service.create(payload, vendor_id=current_user.id)
-    return _safe_detail(product)
+    return await service.get_by_id(product.id, active_only=False)
 
 
-@router.patch(
-    "/{product_id}",
-    response_model=ProductDetailResponse,
-    summary="Update product (Vendor)",
-)
-async def update_product(
-    product_id: UUID,
-    payload: ProductUpdateRequest,
-    current_user: VendorUser,
-    db: AsyncSession = Depends(get_db),
-) -> ProductDetailResponse:
-    service = ProductService(db)
-    product = await service.update(product_id, payload, actor=current_user)
-    result = await db.execute(
-        select(Product)
-        .where(Product.id == product_id)
-        .options(selectinload(Product.images))
+@router.patch("/{product_id}", response_model=ProductDetailResponse)
+async def update_product(product_id: UUID, payload: ProductUpdateRequest, current_user: VendorUser, db: AsyncSession = Depends(get_db)):
+    return await ProductService(db).update(product_id, payload, actor=current_user)
+
+
+@router.delete("/{product_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_product(product_id: UUID, current_user: VendorUser, db: AsyncSession = Depends(get_db)) -> None:
+    await ProductService(db).soft_delete(product_id, actor=current_user)
+
+
+@router.get("/{product_id}/variants", response_model=list[ProductVariantResponse])
+async def list_variants(product_id: UUID, active_only: bool = Query(default=True), db: AsyncSession = Depends(get_db)):
+    return await ProductVariantService(db).list_for_product(product_id, active_only=active_only)
+
+
+@router.post("/{product_id}/variants", response_model=ProductVariantResponse, status_code=status.HTTP_201_CREATED)
+async def create_variant(product_id: UUID, payload: ProductVariantCreateRequest, current_user: VendorUser, db: AsyncSession = Depends(get_db)):
+    return await ProductVariantService(db).create(
+        product_id,
+        actor=current_user,
+        **payload.model_dump(),
     )
-    loaded = result.scalar_one_or_none() or product
-    return _safe_detail(loaded)
 
 
-@router.delete(
-    "/{product_id}",
-    status_code=status.HTTP_204_NO_CONTENT,
-    summary="Soft-delete product (Vendor)",
-)
-async def delete_product(
-    product_id: UUID,
-    current_user: VendorUser,
-    db: AsyncSession = Depends(get_db),
-) -> None:
-    service = ProductService(db)
-    await service.soft_delete(product_id, actor=current_user)
+@router.patch("/variants/{variant_id}", response_model=ProductVariantResponse)
+async def update_variant(variant_id: UUID, payload: ProductVariantUpdateRequest, current_user: VendorUser, db: AsyncSession = Depends(get_db)):
+    return await ProductVariantService(db).update(
+        variant_id,
+        actor=current_user,
+        **payload.model_dump(exclude_unset=True),
+    )
 
 
-@router.post("/{product_id}/images/upload", summary="Upload product image (Vendor)")
-async def upload_product_image(
+@router.delete("/variants/{variant_id}", response_model=ProductVariantResponse)
+async def deactivate_variant(variant_id: UUID, current_user: VendorUser, db: AsyncSession = Depends(get_db)):
+    return await ProductVariantService(db).deactivate(variant_id, current_user)
+
+
+@router.get("/{product_id}/images", response_model=list[ProductImageResponse])
+async def list_images(product_id: UUID, db: AsyncSession = Depends(get_db)):
+    return await ProductImageService(db).list_for_product(product_id)
+
+
+@router.post("/{product_id}/images/upload", response_model=ProductImageResponse, status_code=status.HTTP_201_CREATED)
+async def upload_image(
     product_id: UUID,
     current_user: VendorUser,
     file: UploadFile = File(...),
-    is_primary: bool = Form(default=True),
+    alt_text: str | None = Form(default=None, max_length=255),
+    is_primary: bool = Form(default=False),
+    sort_order: int = Form(default=0, ge=0),
     db: AsyncSession = Depends(get_db),
-) -> dict:
-    if not file.content_type or not file.content_type.startswith("image/"):
-        raise ValidationException("Only image files allowed (jpg, png, webp)")
-    content = await file.read()
-    if len(content) > 5 * 1024 * 1024:
-        raise ValidationException("Image must be smaller than 5 MB")
-    ext = (file.filename or "img.jpg").rsplit(".", 1)[-1].lower()
-    if ext not in ("jpg", "jpeg", "png", "webp", "gif"):
-        ext = "jpg"
-    filename = f"{product_id}_{_uuid.uuid4().hex[:10]}.{ext}"
-    path = PRODUCT_UPLOAD_DIR / filename
-    path.write_bytes(content)
-    image_url = f"{settings.BACKEND_URL}/static/products/{filename}"
-
-    if is_primary:
-        await db.execute(
-            update(ProductImage)
-            .where(ProductImage.product_id == product_id)
-            .values(is_primary=False)
-        )
-    img = ProductImage(
-        product_id=product_id,
-        url=image_url,
-        alt_text=file.filename or "Product image",
-        is_primary=is_primary,
-        sort_order=0,
-    )
-    db.add(img)
-    await db.flush()
-    return {"id": str(img.id), "url": image_url, "is_primary": is_primary}
-
-
-@router.get(
-    "/{slug}", response_model=ProductDetailResponse, summary="Product detail by slug"
-)
-async def get_product(
-    slug: str,
-    db: AsyncSession = Depends(get_db),
-) -> ProductDetailResponse:
-    service = ProductService(db)
-    product = await service.get_by_slug(slug)
-    # Eagerly reload with images to avoid lazy-load
-    result = await db.execute(
-        select(Product)
-        .where(Product.id == product.id)
-        .options(selectinload(Product.images))
-    )
-    loaded = result.scalar_one_or_none() or product
-    return _safe_detail(loaded)
-
-
-@router.get(
-    "/{product_id}/similar",
-    response_model=RecommendationResponse,
-    summary="Similar products",
-)
-async def similar_products(
-    product_id: UUID,
-    limit: int = Query(default=8, ge=1, le=20),
-    db: AsyncSession = Depends(get_db),
-) -> RecommendationResponse:
-    from app.ml.recommenders.engine import RecommendationEngine
-
-    engine = RecommendationEngine(db)
-    recs = await engine.get_similar_products(product_id, limit=limit)
-    return RecommendationResponse(recommendations=recs, count=len(recs))
-
-
-@router.post("/{product_id}/views", status_code=status.HTTP_204_NO_CONTENT)
-async def track_view(
-    product_id: UUID,
-    db: AsyncSession = Depends(get_db),
-) -> None:
+):
+    extension = _ALLOWED_IMAGE_TYPES.get(file.content_type or "")
+    if extension is None:
+        raise ValidationException("Only JPEG, PNG, and WebP images are supported")
+    content = await file.read(_MAX_IMAGE_BYTES + 1)
+    if len(content) > _MAX_IMAGE_BYTES:
+        raise ValidationException("Product images cannot exceed 5 MB")
+    upload_dir = Path(PRODUCT_UPLOAD_DIR)
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    filename = f"{product_id}_{uuid.uuid4().hex}{extension}"
+    destination = upload_dir / filename
+    destination.write_bytes(content)
     try:
-        await AnalyticsService(db).track_event(
-            event_type=EventType.VIEW, product_id=product_id
+        return await ProductImageService(db).add(
+            product_id,
+            url=f"/static/products/{filename}",
+            actor=current_user,
+            alt_text=alt_text,
+            sort_order=sort_order,
+            is_primary=is_primary,
         )
     except Exception:
-        pass
+        destination.unlink(missing_ok=True)
+        raise
+    finally:
+        await file.close()
 
 
-@router.get("/{product_id}/reviews", summary="List product reviews")
-async def list_reviews(
-    product_id: UUID,
-    page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=10, ge=1, le=50),
-    db: AsyncSession = Depends(get_db),
-) -> dict:
-    from app.services.review_service import ReviewService
-
-    service = ReviewService(db)
-    result = await service.list_reviews(product_id, page=page, page_size=page_size)
-    return result
-
-
-@router.post(
-    "/{product_id}/reviews",
-    status_code=status.HTTP_201_CREATED,
-    summary="Submit a review",
-)
-async def create_review(
-    product_id: UUID,
-    current_user: CurrentUser,
-    rating: int = Query(ge=1, le=5),
-    title: Optional[str] = None,
-    body: Optional[str] = None,
-    db: AsyncSession = Depends(get_db),
-) -> dict:
-    from app.services.review_service import ReviewService
-
-    service = ReviewService(db)
-    review = await service.submit_review(
-        user_id=current_user.id,
-        product_id=product_id,
-        rating=rating,
-        title=title,
-        body=body,
+@router.patch("/images/{image_id}", response_model=ProductImageResponse)
+async def update_image(image_id: UUID, payload: ProductImageUpdateRequest, current_user: VendorUser, db: AsyncSession = Depends(get_db)):
+    return await ProductImageService(db).update(
+        image_id,
+        actor=current_user,
+        **payload.model_dump(exclude_unset=True),
     )
-    return {
-        "id": str(review.id),
-        "rating": review.rating,
-        "title": review.title,
-        "body": review.body,
-        "is_verified_purchase": review.is_verified_purchase,
-    }
+
+
+@router.put("/images/{image_id}/primary", response_model=ProductImageResponse)
+async def set_primary_image(image_id: UUID, current_user: VendorUser, db: AsyncSession = Depends(get_db)):
+    return await ProductImageService(db).set_primary(image_id, current_user)
+
+
+@router.delete("/images/{image_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_image(image_id: UUID, current_user: VendorUser, db: AsyncSession = Depends(get_db)) -> None:
+    await ProductImageService(db).delete(image_id, current_user)
+
+
+@router.get("/{product_id}/similar", response_model=RecommendationResponse)
+async def similar_products(product_id: UUID, limit: int = Query(default=10, ge=1, le=100), db: AsyncSession = Depends(get_db)):
+    return await RecommendationService(db).similar_products(product_id, limit=limit)

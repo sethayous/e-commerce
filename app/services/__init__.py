@@ -1,6 +1,7 @@
 """Application service package exports."""
 
 from .address_service import AddressService
+from .admin_service import AdminService
 from .analytics_service import AnalyticsService
 from .auth_service import AuthService
 from .cart_service import CartService
@@ -25,29 +26,14 @@ from .review_service import ReviewService
 from .search_service import SearchService
 from .shipment_service import ShipmentService
 from .user_service import UserService
+from .vendor_service import VendorService
 
 __all__ = [
-    "AuthService",
-    "UserService",
-    "AddressService",
-    "CategoryService",
-    "ProductService",
-    "ProductVariantService",
-    "ProductImageService",
-    "InventoryService",
-    "CartService",
-    "CouponService",
-    "OrderService",
-    "PaymentService",
-    "PaymentGateway",
-    "ChargeRequest",
-    "ChargeResult",
-    "RefundRequest",
-    "get_gateway",
-    "ShipmentService",
-    "ReviewService",
-    "AnalyticsService",
-    "RecommendationService",
-    "ChatbotService",
-    "SearchService",
+    "AuthService", "UserService", "AddressService", "AdminService",
+    "CategoryService", "ProductService", "ProductVariantService",
+    "ProductImageService", "InventoryService", "CartService", "CouponService",
+    "OrderService", "PaymentService", "PaymentGateway", "ChargeRequest",
+    "ChargeResult", "RefundRequest", "get_gateway", "ShipmentService",
+    "ReviewService", "AnalyticsService", "RecommendationService",
+    "ChatbotService", "SearchService", "VendorService",
 ]
