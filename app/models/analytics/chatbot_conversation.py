@@ -24,7 +24,7 @@ class ChatbotConversation(TimestampMixin, Base):
     __table_args__ = (
         CheckConstraint(
             "satisfaction_rating IS NULL OR satisfaction_rating BETWEEN 1 AND 5",
-            name="ck_chatbot_satisfaction_rating_range",
+            name="satisfaction_rating_range",
         ),
     )
 

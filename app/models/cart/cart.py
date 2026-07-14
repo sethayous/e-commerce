@@ -25,7 +25,7 @@ class Cart(TimestampMixin, Base):
     __table_args__ = (
         CheckConstraint(
             "user_id IS NOT NULL OR session_id IS NOT NULL",
-            name="ck_carts_has_owner",
+            name="has_owner",
         ),
     )
 

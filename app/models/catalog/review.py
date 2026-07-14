@@ -34,7 +34,7 @@ class Review(TimestampMixin, Base):
         ),
         CheckConstraint(
             "rating BETWEEN 1 AND 5",
-            name="ck_reviews_rating_range",
+            name="rating_range",
         ),
     )
 

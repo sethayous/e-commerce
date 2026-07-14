@@ -4,7 +4,17 @@ import uuid
 from decimal import Decimal
 from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import UUID, Boolean, ForeignKey, Index, Integer, Numeric, String, Text
+from sqlalchemy import (
+    UUID,
+    Boolean,
+    CheckConstraint,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    String,
+    Text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.mutable import MutableDict
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -30,10 +40,32 @@ if TYPE_CHECKING:
 class Product(TimestampMixin, Base):
     __tablename__ = "products"
     __table_args__ = (
-        Index("ix_products_category_active", "category_id", "is_active"),
-        Index("ix_products_vendor", "vendor_id"),
+        Index(
+            "ix_products_category_active",
+            "category_id",
+            "is_active",
+        ),
+        Index(
+            "ix_products_vendor",
+            "vendor_id",
+        ),
+        CheckConstraint(
+            "base_price > 0",
+            name="base_price_positive",
+        ),
+        CheckConstraint(
+            "sale_price IS NULL OR sale_price > 0",
+            name="sale_price_positive",
+        ),
+        CheckConstraint(
+            "sale_price IS NULL OR sale_price < base_price",
+            name="sale_price_below_base",
+        ),
+        CheckConstraint(
+            "weight_kg IS NULL OR weight_kg > 0",
+            name="weight_kg_positive",
+        ),
     )
-
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )

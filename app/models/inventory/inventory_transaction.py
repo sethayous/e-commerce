@@ -20,7 +20,7 @@ class InventoryTransaction(TimestampMixin, Base):
     __table_args__ = (
         CheckConstraint(
             "quantity <> 0",
-            name="ck_inventory_transactions_quantity_nonzero",
+            name="quantity_nonzero",
         ),
     )
 
