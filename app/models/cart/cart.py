@@ -33,7 +33,8 @@ class Cart(TimestampMixin, Base):
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
     user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), unique=True
+        ForeignKey("users.id", ondelete="CASCADE"),
+        unique=True,
     )
     session_id: Mapped[Optional[str]] = mapped_column(
         String(255), unique=True, index=True

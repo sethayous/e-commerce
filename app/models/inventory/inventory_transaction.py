@@ -42,6 +42,7 @@ class InventoryTransaction(TimestampMixin, Base):
         Enum(
             InventoryTransactionType,
             name="inventory_transaction_type",
+            values_callable=lambda enum_cls: [member.value for member in enum_cls],
         ),
         nullable=False,
     )

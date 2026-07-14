@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Optional
 
 from sqlalchemy import UUID, Boolean, ForeignKey, Numeric, String
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.ext.mutable import MutableList
+from sqlalchemy.ext.mutable import MutableDict
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database.session import Base
@@ -40,15 +40,20 @@ class ProductVariant(TimestampMixin, Base):
     price_modifier: Mapped[Decimal] = mapped_column(
         Numeric(12, 2), default=Decimal("0.00")
     )
-    attributes: Mapped[list[dict]] = mapped_column(
-        MutableList.as_mutable(JSONB),
-        default=list,
+    attributes: Mapped[Optional[dict]] = mapped_column(
+        MutableDict.as_mutable(JSONB)
     )  # {"color": "Red", "size": "XL"}
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
     product: Mapped["Product"] = relationship(back_populates="variants")
-    cart_items: Mapped[list["CartItem"]] = relationship(back_populates="variant")
-    order_items: Mapped[list["OrderItem"]] = relationship(back_populates="variant")
+    cart_items: Mapped[list["CartItem"]] = relationship(
+        back_populates="variant",
+        passive_deletes=True,
+    )
+    order_items: Mapped[list["OrderItem"]] = relationship(
+        back_populates="variant",
+        passive_deletes=True,
+    )
     inventory: Mapped[Optional["Inventory"]] = relationship(
         back_populates="variant",
         uselist=False,

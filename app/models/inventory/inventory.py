@@ -23,16 +23,16 @@ class Inventory(TimestampMixin, Base):
     __tablename__ = "inventory"
     __table_args__ = (
         CheckConstraint(
-            "quantity_available >= 0",
-            name="ck_inventory_quantity_available_nonnegative",
+            "quantity_on_hand >= 0",
+            name="ck_inventory_quantity_on_hand_nonnegative",
         ),
         CheckConstraint(
             "quantity_reserved >= 0",
             name="ck_inventory_quantity_reserved_nonnegative",
         ),
         CheckConstraint(
-            "quantity_reserved <= quantity_available",
-            name="ck_inventory_reserved_lte_available",
+            "quantity_reserved <= quantity_on_hand",
+            name="ck_inventory_reserved_lte_on_hand",
         ),
         CheckConstraint(
             "reorder_point >= 0",
