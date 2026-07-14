@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import Any, cast
 from uuid import UUID
 
 from sqlalchemy import delete, select
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from sqlalchemy.orm.interfaces import ORMOption
 
 from app.models.cart.cart import Cart
 from app.models.cart.cart_item import CartItem
@@ -15,7 +18,7 @@ from app.models.catalog.product_variant import ProductVariant
 from app.repositories.base import BaseRepository
 
 
-def _cart_options() -> list[object]:
+def _cart_options() -> list[ORMOption]:
     return [
         selectinload(Cart.coupon),
         selectinload(Cart.items)
@@ -113,7 +116,7 @@ class CartRepository(BaseRepository[Cart]):
             delete(CartItem).where(CartItem.cart_id == cart_id)
         )
         await self._db.flush()
-        return int(result.rowcount or 0)
+        return int(cast(CursorResult[Any], result).rowcount or 0)
 
     async def delete_expired(self, *, now: datetime | None = None) -> int:
         current_time = now or datetime.now(timezone.utc)
@@ -124,4 +127,4 @@ class CartRepository(BaseRepository[Cart]):
             )
         )
         await self._db.flush()
-        return int(result.rowcount or 0)
+        return int(cast(CursorResult[Any], result).rowcount or 0)

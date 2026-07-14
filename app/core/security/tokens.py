@@ -79,7 +79,9 @@ def _create_token(
     }
     if additional_claims:
         claims.update(additional_claims)
-    return jwt.encode(claims, settings.SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+    return jwt.encode(
+        claims, settings.SECRET_KEY.get_secret_value(), algorithm=settings.JWT_ALGORITHM
+    )
 
 
 def create_access_token(user_id: UUID, role: str) -> str:
@@ -124,7 +126,7 @@ def decode_token(token: str, expected_type: TokenType) -> TokenPayload:
     try:
         payload = jwt.decode(
             token,
-            settings.SECRET_KEY,
+            settings.SECRET_KEY.get_secret_value(),
             algorithms=[settings.JWT_ALGORITHM],
         )
     except JWTError:

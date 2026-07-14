@@ -121,7 +121,9 @@ class ReviewService:
         await self._reviews.delete(review)
         await self._refresh_product_rating(product)
 
-    async def mark_helpful(self, review_id: UUID, user_id: UUID | None = None) -> Review:
+    async def mark_helpful(
+        self, review_id: UUID, user_id: UUID | None = None
+    ) -> Review:
         review = await self._reviews.get_by_id(review_id, for_update=True)
         if review is None or not review.is_approved:
             raise NotFoundException("Review", review_id)
@@ -172,8 +174,6 @@ class ReviewService:
             )
         )
         average, count = result.one()
-        product.average_rating = money(
-            Decimal(str(average or Decimal("0.00")))
-        )
+        product.average_rating = money(Decimal(str(average or Decimal("0.00"))))
         product.review_count = int(count or 0)
         await self._products.update(product, refresh=False)

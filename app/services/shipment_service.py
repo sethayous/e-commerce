@@ -6,7 +6,11 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions.http import ConflictException, NotFoundException, ValidationException
+from app.core.exceptions.http import (
+    ConflictException,
+    NotFoundException,
+    ValidationException,
+)
 from app.models.enums.order import OrderStatus
 from app.models.shipping.shipment import Shipment
 from app.repositories.order_repository import OrderRepository

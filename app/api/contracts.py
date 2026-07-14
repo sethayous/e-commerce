@@ -11,7 +11,14 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from app.models.enums.order import OrderStatus
 from app.models.enums.payment import PaymentProvider
@@ -45,7 +52,9 @@ class CouponCodeRequest(BaseModel):
 class ProductVariantCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     sku: str = Field(min_length=1, max_length=100)
-    price_modifier: Decimal = Field(default=Decimal("0.00"), max_digits=12, decimal_places=2)
+    price_modifier: Decimal = Field(
+        default=Decimal("0.00"), max_digits=12, decimal_places=2
+    )
     attributes: dict[str, Any] | None = None
     is_active: bool = True
     initial_quantity: int = Field(default=0, ge=0)
@@ -57,7 +66,9 @@ class ProductVariantCreateRequest(BaseModel):
 class ProductVariantUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=100)
     sku: str | None = Field(default=None, min_length=1, max_length=100)
-    price_modifier: Decimal | None = Field(default=None, max_digits=12, decimal_places=2)
+    price_modifier: Decimal | None = Field(
+        default=None, max_digits=12, decimal_places=2
+    )
     attributes: dict[str, Any] | None = None
     is_active: bool | None = None
 

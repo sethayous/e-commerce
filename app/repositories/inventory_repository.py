@@ -54,7 +54,11 @@ class InventoryRepository(BaseRepository[Inventory]):
         )
         inventories = list(result.scalars().all())
         by_variant = {inventory.variant_id: inventory for inventory in inventories}
-        return [by_variant[variant_id] for variant_id in variant_ids if variant_id in by_variant]
+        return [
+            by_variant[variant_id]
+            for variant_id in variant_ids
+            if variant_id in by_variant
+        ]
 
     async def list_low_stock(self, *, limit: int = 100) -> list[Inventory]:
         return await self.get_all(

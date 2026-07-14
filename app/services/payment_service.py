@@ -22,8 +22,11 @@ from app.repositories.order_repository import OrderRepository
 from app.repositories.payment_repository import PaymentRepository
 from app.services.common import money
 
+stripe: Any
 try:
-    import stripe  # type: ignore
+    import stripe as _stripe  # type: ignore[import-untyped]
+
+    stripe = _stripe
 except ImportError:  # pragma: no cover - depends on optional runtime package
     stripe = None
 
@@ -80,7 +83,7 @@ class StripeGateway(PaymentGateway):
             raise PaymentException(
                 "Stripe support is unavailable because the stripe package is not installed"
             )
-        stripe.api_key = getattr(settings, "STRIPE_SECRET_KEY", None)
+        stripe.api_key = settings.STRIPE_SECRET_KEY.get_secret_value()
 
     async def charge(self, request: ChargeRequest) -> ChargeResult:
         if not request.payment_method_token:
@@ -157,7 +160,7 @@ class StripeGateway(PaymentGateway):
         )
 
     async def verify_webhook(self, payload: bytes, signature: str) -> dict:
-        secret = getattr(settings, "STRIPE_WEBHOOK_SECRET", None)
+        secret = settings.STRIPE_WEBHOOK_SECRET.get_secret_value()
         try:
             event = await asyncio.to_thread(
                 stripe.Webhook.construct_event,
@@ -197,9 +200,7 @@ class UnsupportedGateway(PaymentGateway):
         self._provider = provider
 
     async def charge(self, request: ChargeRequest) -> ChargeResult:
-        raise PaymentException(
-            f"{self._provider.value} gateway is not implemented yet"
-        )
+        raise PaymentException(f"{self._provider.value} gateway is not implemented yet")
 
     async def refund(self, request: RefundRequest) -> ChargeResult:
         raise PaymentException(
@@ -220,9 +221,7 @@ def _normalize_provider(provider: str | PaymentProvider) -> PaymentProvider:
             else PaymentProvider(str(provider))
         )
     except ValueError as exc:
-        raise PaymentException(
-            f"Unsupported payment provider: '{provider}'"
-        ) from exc
+        raise PaymentException(f"Unsupported payment provider: '{provider}'") from exc
 
 
 def get_gateway(provider: str | PaymentProvider) -> PaymentGateway:
@@ -251,9 +250,7 @@ class PaymentService:
         customer_email: str | None = None,
     ) -> Payment:
         if order.status not in {OrderStatus.PENDING, OrderStatus.CONFIRMED}:
-            raise PaymentException(
-                f"Order in '{order.status}' status cannot be paid"
-            )
+            raise PaymentException(f"Order in '{order.status}' status cannot be paid")
 
         normalized = _normalize_provider(provider)
         existing = await self._payments.get_by_order_id(
@@ -360,9 +357,7 @@ class PaymentService:
         if not result.success:
             raise PaymentException(result.error_message or "Refund failed")
 
-        new_refunded_amount = money(
-            payment.refunded_amount + refund_amount
-        )
+        new_refunded_amount = money(payment.refunded_amount + refund_amount)
         new_status = (
             PaymentStatus.REFUNDED
             if new_refunded_amount >= payment.amount

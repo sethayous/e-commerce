@@ -8,7 +8,11 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions.http import ConflictException, NotFoundException, ValidationException
+from app.core.exceptions.http import (
+    ConflictException,
+    NotFoundException,
+    ValidationException,
+)
 from app.models.marketing.coupon import Coupon
 from app.repositories.coupon_repository import CouponRepository
 from app.schemas.coupon import (
@@ -157,7 +161,9 @@ class CouponService:
         values["updated_by"] = updated_by
         return await self._coupons.update(coupon, values)
 
-    async def deactivate(self, coupon_id: UUID, *, updated_by: UUID | None = None) -> Coupon:
+    async def deactivate(
+        self, coupon_id: UUID, *, updated_by: UUID | None = None
+    ) -> Coupon:
         coupon = await self._coupons.get_by_id(coupon_id)
         if coupon is None:
             raise NotFoundException("Coupon", coupon_id)

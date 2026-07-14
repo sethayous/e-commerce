@@ -35,13 +35,30 @@ class VendorService:
 
     async def daily_revenue(self, vendor_id: UUID, *, days: int = 30) -> list[dict]:
         rows = await self._reports.vendor_revenue_series(vendor_id, days=days)
-        return [{"date": row["period"], "orders": row["orders"], "revenue": row["revenue"]} for row in rows]
+        return [
+            {"date": row["period"], "orders": row["orders"], "revenue": row["revenue"]}
+            for row in rows
+        ]
 
     async def monthly_revenue(self, vendor_id: UUID, *, months: int = 12) -> list[dict]:
         rows = await self._reports.vendor_revenue_series(vendor_id, months=months)
-        return [{"month": row["period"].strftime("%Y-%m"), "orders": row["orders"], "revenue": row["revenue"]} for row in rows]
+        return [
+            {
+                "month": row["period"].strftime("%Y-%m"),
+                "orders": row["orders"],
+                "revenue": row["revenue"],
+            }
+            for row in rows
+        ]
 
-    async def orders(self, vendor_id: UUID, *, page: int = 1, page_size: int = 20, status: OrderStatus | None = None) -> dict:
+    async def orders(
+        self,
+        vendor_id: UUID,
+        *,
+        page: int = 1,
+        page_size: int = 20,
+        status: OrderStatus | None = None,
+    ) -> dict:
         return await self._reports.vendor_orders(
             vendor_id,
             page=page,
@@ -52,7 +69,14 @@ class VendorService:
     async def order_summary(self, vendor_id: UUID) -> dict[str, int]:
         return await self._reports.vendor_order_status_counts(vendor_id)
 
-    async def products(self, vendor_id: UUID, *, page: int = 1, page_size: int = 100, search: str | None = None) -> dict:
+    async def products(
+        self,
+        vendor_id: UUID,
+        *,
+        page: int = 1,
+        page_size: int = 100,
+        search: str | None = None,
+    ) -> dict:
         return await self._reports.vendor_products(
             vendor_id,
             page=page,

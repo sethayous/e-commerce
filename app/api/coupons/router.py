@@ -16,25 +16,46 @@ router = APIRouter(prefix="/coupons", tags=["Coupons"])
 
 
 @router.post("/validate")
-async def validate_coupon(payload: CouponCodeRequest, subtotal: Decimal = Query(ge=0), db: AsyncSession = Depends(get_db)):
+async def validate_coupon(
+    payload: CouponCodeRequest,
+    subtotal: Decimal = Query(ge=0),
+    db: AsyncSession = Depends(get_db),
+):
     return await CouponService(db).validate_only(payload.code, subtotal)
 
 
 @router.get("", response_model=list[CouponResponse])
-async def list_coupons(current_user: AdminUser, limit: int = Query(default=100, ge=1, le=500), db: AsyncSession = Depends(get_db)):
+async def list_coupons(
+    current_user: AdminUser,
+    limit: int = Query(default=100, ge=1, le=500),
+    db: AsyncSession = Depends(get_db),
+):
     return await CouponService(db).list_active(limit=limit)
 
 
 @router.post("", response_model=CouponResponse, status_code=status.HTTP_201_CREATED)
-async def create_coupon(payload: CouponCreateRequest, current_user: AdminUser, db: AsyncSession = Depends(get_db)):
+async def create_coupon(
+    payload: CouponCreateRequest,
+    current_user: AdminUser,
+    db: AsyncSession = Depends(get_db),
+):
     return await CouponService(db).create(payload, created_by=current_user.id)
 
 
 @router.patch("/{coupon_id}", response_model=CouponResponse)
-async def update_coupon(coupon_id: UUID, payload: CouponUpdateRequest, current_user: AdminUser, db: AsyncSession = Depends(get_db)):
-    return await CouponService(db).update(coupon_id, payload, updated_by=current_user.id)
+async def update_coupon(
+    coupon_id: UUID,
+    payload: CouponUpdateRequest,
+    current_user: AdminUser,
+    db: AsyncSession = Depends(get_db),
+):
+    return await CouponService(db).update(
+        coupon_id, payload, updated_by=current_user.id
+    )
 
 
 @router.delete("/{coupon_id}", response_model=CouponResponse)
-async def deactivate_coupon(coupon_id: UUID, current_user: AdminUser, db: AsyncSession = Depends(get_db)):
+async def deactivate_coupon(
+    coupon_id: UUID, current_user: AdminUser, db: AsyncSession = Depends(get_db)
+):
     return await CouponService(db).deactivate(coupon_id, updated_by=current_user.id)

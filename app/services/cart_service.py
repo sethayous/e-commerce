@@ -276,11 +276,7 @@ class CartService:
 
     async def _get_sellable_variant(self, variant_id: UUID) -> ProductVariant:
         variant = await self._variants.get_with_inventory(variant_id)
-        if (
-            variant is None
-            or not variant.is_active
-            or not variant.product.is_active
-        ):
+        if variant is None or not variant.is_active or not variant.product.is_active:
             raise NotFoundException("ProductVariant", variant_id)
         if variant.inventory is None:
             raise InsufficientStockException(variant.product.name, 0)

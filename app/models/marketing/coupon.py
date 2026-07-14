@@ -31,35 +31,35 @@ class Coupon(TimestampMixin, Base):
     __table_args__ = (
         CheckConstraint(
             "discount_type IN ('percentage', 'fixed')",
-            name="ck_coupons_discount_type",
+            name="discount_type",
         ),
         CheckConstraint(
             "discount_value > 0",
-            name="ck_coupons_discount_value_positive",
+            name="discount_value_positive",
         ),
         CheckConstraint(
             "discount_type <> 'percentage' OR discount_value <= 100",
-            name="ck_coupons_percentage_max_100",
+            name="percentage_max_100",
         ),
         CheckConstraint(
             "minimum_order_amount >= 0",
-            name="ck_coupons_minimum_order_nonnegative",
+            name="minimum_order_nonnegative",
         ),
         CheckConstraint(
             "current_uses >= 0",
-            name="ck_coupons_current_uses_nonnegative",
+            name="current_uses_nonnegative",
         ),
         CheckConstraint(
             "max_uses IS NULL OR max_uses > 0",
-            name="ck_coupons_max_uses_positive",
+            name="max_uses_positive",
         ),
         CheckConstraint(
             "usage_limit_per_user IS NULL OR usage_limit_per_user > 0",
-            name="ck_coupons_user_limit_positive",
+            name="user_limit_positive",
         ),
         CheckConstraint(
             "starts_at IS NULL OR expires_at IS NULL OR starts_at < expires_at",
-            name="ck_coupons_valid_date_range",
+            name="valid_date_range",
         ),
     )
 

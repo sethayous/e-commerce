@@ -50,7 +50,9 @@ def _payload_user_id(payload: Any) -> UUID:
     try:
         return raw if isinstance(raw, UUID) else UUID(str(raw))
     except (TypeError, ValueError) as exc:
-        raise UnauthorizedException("Refresh token contains an invalid user identifier") from exc
+        raise UnauthorizedException(
+            "Refresh token contains an invalid user identifier"
+        ) from exc
 
 
 class AuthService:

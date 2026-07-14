@@ -57,7 +57,7 @@ class ProductListItem(BaseModel):
         exclude=True,
     )
 
-    @computed_field
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def primary_image(self) -> str | None:
         return next(

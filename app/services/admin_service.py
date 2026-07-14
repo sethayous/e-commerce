@@ -19,13 +19,23 @@ class AdminService:
         self._users = UserRepository(db)
         self._reports = ReportingRepository(db)
 
-    async def create_vendor(self, *, email: str, username: str, password: str, full_name: str, phone: str | None = None) -> User:
+    async def create_vendor(
+        self,
+        *,
+        email: str,
+        username: str,
+        password: str,
+        full_name: str,
+        phone: str | None = None,
+    ) -> User:
         normalized_email = email.strip().lower()
         normalized_username = username.strip()
         if await self._users.email_exists(normalized_email):
             raise ConflictException(f"Email '{normalized_email}' is already registered")
         if await self._users.username_exists(normalized_username):
-            raise ConflictException(f"Username '{normalized_username}' is already taken")
+            raise ConflictException(
+                f"Username '{normalized_username}' is already taken"
+            )
         return await self._users.create(
             email=normalized_email,
             username=normalized_username,

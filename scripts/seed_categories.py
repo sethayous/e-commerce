@@ -58,7 +58,9 @@ async def seed_categories(session: AsyncSession) -> dict[str, Category]:
     step("📂 Checking categories…")
 
     result = await session.execute(select(Category))
-    category_map: dict[str, Category] = {cat.slug: cat for cat in result.scalars().all()}
+    category_map: dict[str, Category] = {
+        cat.slug: cat for cat in result.scalars().all()
+    }
 
     created = 0
     for sort_order, cdata in enumerate(CATEGORIES):
@@ -77,7 +79,9 @@ async def seed_categories(session: AsyncSession) -> dict[str, Category]:
         created += 1
 
     await session.flush()
-    success(f"Categories ready ({created} created, {len(CATEGORIES) - created} already existed).")
+    success(
+        f"Categories ready ({created} created, {len(CATEGORIES) - created} already existed)."
+    )
     return category_map
 
 

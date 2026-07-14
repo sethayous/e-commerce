@@ -7,7 +7,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database.session import get_db
 from app.core.security.dependencies import AdminUser
-from app.schemas.category import CategoryCreateRequest, CategoryResponse, CategoryUpdateRequest
+from app.schemas.category import (
+    CategoryCreateRequest,
+    CategoryResponse,
+    CategoryUpdateRequest,
+)
 from app.services.category_service import CategoryService
 
 router = APIRouter(prefix="/categories", tags=["Categories"])
@@ -35,15 +39,26 @@ async def get_category(slug: str, db: AsyncSession = Depends(get_db)):
 
 
 @router.post("", response_model=CategoryResponse, status_code=status.HTTP_201_CREATED)
-async def create_category(payload: CategoryCreateRequest, current_user: AdminUser, db: AsyncSession = Depends(get_db)):
+async def create_category(
+    payload: CategoryCreateRequest,
+    current_user: AdminUser,
+    db: AsyncSession = Depends(get_db),
+):
     return await CategoryService(db).create(payload)
 
 
 @router.patch("/{category_id}", response_model=CategoryResponse)
-async def update_category(category_id: UUID, payload: CategoryUpdateRequest, current_user: AdminUser, db: AsyncSession = Depends(get_db)):
+async def update_category(
+    category_id: UUID,
+    payload: CategoryUpdateRequest,
+    current_user: AdminUser,
+    db: AsyncSession = Depends(get_db),
+):
     return await CategoryService(db).update(category_id, payload)
 
 
 @router.delete("/{category_id}", response_model=CategoryResponse)
-async def deactivate_category(category_id: UUID, current_user: AdminUser, db: AsyncSession = Depends(get_db)):
+async def deactivate_category(
+    category_id: UUID, current_user: AdminUser, db: AsyncSession = Depends(get_db)
+):
     return await CategoryService(db).deactivate(category_id)

@@ -37,12 +37,20 @@ async def dashboard(current_user: VendorUser, db: AsyncSession = Depends(get_db)
 
 
 @router.get("/revenue/daily", response_model=list[DailyRevenueResponse])
-async def daily_revenue(current_user: VendorUser, days: int = Query(default=30, ge=1, le=365), db: AsyncSession = Depends(get_db)):
+async def daily_revenue(
+    current_user: VendorUser,
+    days: int = Query(default=30, ge=1, le=365),
+    db: AsyncSession = Depends(get_db),
+):
     return await VendorService(db).daily_revenue(current_user.id, days=days)
 
 
 @router.get("/revenue/monthly", response_model=list[MonthlyRevenueResponse])
-async def monthly_revenue(current_user: VendorUser, months: int = Query(default=12, ge=1, le=60), db: AsyncSession = Depends(get_db)):
+async def monthly_revenue(
+    current_user: VendorUser,
+    months: int = Query(default=12, ge=1, le=60),
+    db: AsyncSession = Depends(get_db),
+):
     return await VendorService(db).monthly_revenue(current_user.id, months=months)
 
 
@@ -87,12 +95,16 @@ async def vendor_products(
     )
     return {
         **result,
-        "items": [VendorProductResponse.model_validate(item) for item in result["items"]],
+        "items": [
+            VendorProductResponse.model_validate(item) for item in result["items"]
+        ],
     }
 
 
 @router.get("/products/{product_id}", response_model=VendorProductDetailResponse)
-async def get_vendor_product(product_id: UUID, current_user: VendorUser, db: AsyncSession = Depends(get_db)):
+async def get_vendor_product(
+    product_id: UUID, current_user: VendorUser, db: AsyncSession = Depends(get_db)
+):
     product = await ProductService(db).get_by_id(product_id, active_only=False)
     if current_user.role == UserRole.VENDOR and product.vendor_id != current_user.id:
         raise ForbiddenException("You can only access products owned by your store")
@@ -100,23 +112,40 @@ async def get_vendor_product(product_id: UUID, current_user: VendorUser, db: Asy
 
 
 @router.get("/reports/export")
-async def export_report(current_user: VendorUser, days: int = Query(default=30, ge=1, le=365), db: AsyncSession = Depends(get_db)):
+async def export_report(
+    current_user: VendorUser,
+    days: int = Query(default=30, ge=1, le=365),
+    db: AsyncSession = Depends(get_db),
+):
     rows = await VendorService(db).export_rows(current_user.id, days=days)
     output = io.StringIO()
     writer = csv.writer(output)
-    writer.writerow(["Order Number", "Date", "Status", "Product", "SKU", "Quantity", "Unit Price", "Total"])
+    writer.writerow(
+        [
+            "Order Number",
+            "Date",
+            "Status",
+            "Product",
+            "SKU",
+            "Quantity",
+            "Unit Price",
+            "Total",
+        ]
+    )
     for row in rows:
-        writer.writerow([
-            row["order_number"],
-            row["created_at"].date().isoformat(),
-            row["status"].value,
-            row["product_name"],
-            row["sku"],
-            row["quantity"],
-            f'{row["unit_price"]:.2f}',
-            f'{row["total_price"]:.2f}',
-        ])
-    filename = f'vendor_report_{datetime.now(UTC).strftime("%Y%m%d")}_{days}days.csv'
+        writer.writerow(
+            [
+                row["order_number"],
+                row["created_at"].date().isoformat(),
+                row["status"].value,
+                row["product_name"],
+                row["sku"],
+                row["quantity"],
+                f"{row['unit_price']:.2f}",
+                f"{row['total_price']:.2f}",
+            ]
+        )
+    filename = f"vendor_report_{datetime.now(UTC).strftime('%Y%m%d')}_{days}days.csv"
     return StreamingResponse(
         iter([output.getvalue()]),
         media_type="text/csv",

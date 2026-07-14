@@ -7,12 +7,10 @@
 #   builder       – production build
 #   production    – minimal runtime image (non-root)
 #
-# NOTE: Uses `npm install` instead of `npm ci` because no
-# package-lock.json exists in the repo yet. Once you run
-# `npm install` locally and commit package-lock.json, you
-# can switch back to `npm ci --frozen-lockfile` for reproducible builds.
+# Uses the lockfile when present and retains a development fallback for
+# projects that have not committed package-lock.json yet.
 
-FROM node:24.18-alpine AS base
+FROM node:24-alpine AS base
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN apk add --no-cache libc6-compat
@@ -22,9 +20,11 @@ RUN apk add --no-cache libc6-compat
 FROM base AS deps
 
 COPY package*.json ./
-# npm install works with or without a lock file.
-# It creates node_modules and generates a package-lock.json inside the container.
-RUN npm ci --legacy-peer-deps
+RUN if [ -f package-lock.json ]; then \
+      npm ci --legacy-peer-deps; \
+    else \
+      npm install --legacy-peer-deps; \
+    fi
 
 
 # ═══════════════════════════════════════

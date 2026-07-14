@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.common import paginated_payload
+from app.api.dependencies import RecommendationServiceDep
 from app.api.contracts import (
     ProductImageUpdateRequest,
     ProductVariantCreateRequest,
@@ -33,10 +34,13 @@ from app.schemas.recommendation import RecommendationResponse
 from app.services.product_image_service import ProductImageService
 from app.services.product_service import ProductService
 from app.services.product_variant_service import ProductVariantService
-from app.services.recommendation_service import RecommendationService
 
 router = APIRouter(prefix="/products", tags=["Products"])
-_ALLOWED_IMAGE_TYPES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
+_ALLOWED_IMAGE_TYPES = {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+}
 _MAX_IMAGE_BYTES = 5 * 1024 * 1024
 
 
@@ -49,7 +53,10 @@ async def list_products(
     is_featured: bool | None = None,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
-    sort_by: str = Query(default="created_at", pattern="^(created_at|base_price|average_rating|view_count)$"),
+    sort_by: str = Query(
+        default="created_at",
+        pattern="^(created_at|base_price|average_rating|view_count)$",
+    ),
     sort_dir: str = Query(default="desc", pattern="^(asc|desc)$"),
     db: AsyncSession = Depends(get_db),
 ):
@@ -75,30 +82,58 @@ async def get_product(slug: str, db: AsyncSession = Depends(get_db)):
     return await ProductService(db).get_by_slug(slug, track_view=True)
 
 
-@router.post("", response_model=ProductDetailResponse, status_code=status.HTTP_201_CREATED)
-async def create_product(payload: ProductCreateRequest, current_user: VendorUser, db: AsyncSession = Depends(get_db)):
+@router.post(
+    "", response_model=ProductDetailResponse, status_code=status.HTTP_201_CREATED
+)
+async def create_product(
+    payload: ProductCreateRequest,
+    current_user: VendorUser,
+    db: AsyncSession = Depends(get_db),
+):
     service = ProductService(db)
     product = await service.create(payload, vendor_id=current_user.id)
     return await service.get_by_id(product.id, active_only=False)
 
 
 @router.patch("/{product_id}", response_model=ProductDetailResponse)
-async def update_product(product_id: UUID, payload: ProductUpdateRequest, current_user: VendorUser, db: AsyncSession = Depends(get_db)):
+async def update_product(
+    product_id: UUID,
+    payload: ProductUpdateRequest,
+    current_user: VendorUser,
+    db: AsyncSession = Depends(get_db),
+):
     return await ProductService(db).update(product_id, payload, actor=current_user)
 
 
 @router.delete("/{product_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_product(product_id: UUID, current_user: VendorUser, db: AsyncSession = Depends(get_db)) -> None:
+async def delete_product(
+    product_id: UUID, current_user: VendorUser, db: AsyncSession = Depends(get_db)
+) -> None:
     await ProductService(db).soft_delete(product_id, actor=current_user)
 
 
 @router.get("/{product_id}/variants", response_model=list[ProductVariantResponse])
-async def list_variants(product_id: UUID, active_only: bool = Query(default=True), db: AsyncSession = Depends(get_db)):
-    return await ProductVariantService(db).list_for_product(product_id, active_only=active_only)
+async def list_variants(
+    product_id: UUID,
+    active_only: bool = Query(default=True),
+    db: AsyncSession = Depends(get_db),
+):
+    return await ProductVariantService(db).list_for_product(
+        product_id, active_only=active_only
+    )
 
 
-@router.post("/{product_id}/variants", response_model=ProductVariantResponse, status_code=status.HTTP_201_CREATED)
-async def create_variant(product_id: UUID, payload: ProductVariantCreateRequest, current_user: VendorUser, db: AsyncSession = Depends(get_db)):
+@router.post(
+    "/{product_id}/variants",
+    response_model=ProductVariantResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_variant(
+    product_id: UUID,
+    payload: ProductVariantCreateRequest,
+    current_user: VendorUser,
+    db: AsyncSession = Depends(get_db),
+):
     return await ProductVariantService(db).create(
         product_id,
         actor=current_user,
@@ -107,7 +142,12 @@ async def create_variant(product_id: UUID, payload: ProductVariantCreateRequest,
 
 
 @router.patch("/variants/{variant_id}", response_model=ProductVariantResponse)
-async def update_variant(variant_id: UUID, payload: ProductVariantUpdateRequest, current_user: VendorUser, db: AsyncSession = Depends(get_db)):
+async def update_variant(
+    variant_id: UUID,
+    payload: ProductVariantUpdateRequest,
+    current_user: VendorUser,
+    db: AsyncSession = Depends(get_db),
+):
     return await ProductVariantService(db).update(
         variant_id,
         actor=current_user,
@@ -116,7 +156,9 @@ async def update_variant(variant_id: UUID, payload: ProductVariantUpdateRequest,
 
 
 @router.delete("/variants/{variant_id}", response_model=ProductVariantResponse)
-async def deactivate_variant(variant_id: UUID, current_user: VendorUser, db: AsyncSession = Depends(get_db)):
+async def deactivate_variant(
+    variant_id: UUID, current_user: VendorUser, db: AsyncSession = Depends(get_db)
+):
     return await ProductVariantService(db).deactivate(variant_id, current_user)
 
 
@@ -125,7 +167,11 @@ async def list_images(product_id: UUID, db: AsyncSession = Depends(get_db)):
     return await ProductImageService(db).list_for_product(product_id)
 
 
-@router.post("/{product_id}/images/upload", response_model=ProductImageResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/{product_id}/images/upload",
+    response_model=ProductImageResponse,
+    status_code=status.HTTP_201_CREATED,
+)
 async def upload_image(
     product_id: UUID,
     current_user: VendorUser,
@@ -163,7 +209,12 @@ async def upload_image(
 
 
 @router.patch("/images/{image_id}", response_model=ProductImageResponse)
-async def update_image(image_id: UUID, payload: ProductImageUpdateRequest, current_user: VendorUser, db: AsyncSession = Depends(get_db)):
+async def update_image(
+    image_id: UUID,
+    payload: ProductImageUpdateRequest,
+    current_user: VendorUser,
+    db: AsyncSession = Depends(get_db),
+):
     return await ProductImageService(db).update(
         image_id,
         actor=current_user,
@@ -172,15 +223,26 @@ async def update_image(image_id: UUID, payload: ProductImageUpdateRequest, curre
 
 
 @router.put("/images/{image_id}/primary", response_model=ProductImageResponse)
-async def set_primary_image(image_id: UUID, current_user: VendorUser, db: AsyncSession = Depends(get_db)):
+async def set_primary_image(
+    image_id: UUID, current_user: VendorUser, db: AsyncSession = Depends(get_db)
+):
     return await ProductImageService(db).set_primary(image_id, current_user)
 
 
 @router.delete("/images/{image_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_image(image_id: UUID, current_user: VendorUser, db: AsyncSession = Depends(get_db)) -> None:
+async def delete_image(
+    image_id: UUID, current_user: VendorUser, db: AsyncSession = Depends(get_db)
+) -> None:
     await ProductImageService(db).delete(image_id, current_user)
 
 
 @router.get("/{product_id}/similar", response_model=RecommendationResponse)
-async def similar_products(product_id: UUID, limit: int = Query(default=10, ge=1, le=100), db: AsyncSession = Depends(get_db)):
-    return await RecommendationService(db).similar_products(product_id, limit=limit)
+async def similar_products(
+    product_id: UUID,
+    service: RecommendationServiceDep,
+    limit: int = Query(default=10, ge=1, le=100),
+):
+    return await service.similar_products(
+        product_id,
+        limit=limit,
+    )

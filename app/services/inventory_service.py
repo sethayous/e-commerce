@@ -6,7 +6,11 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions.http import InsufficientStockException, NotFoundException, ValidationException
+from app.core.exceptions.http import (
+    InsufficientStockException,
+    NotFoundException,
+    ValidationException,
+)
 from app.models.enums.inventory import InventoryTransactionType
 from app.models.inventory.inventory import Inventory
 from app.models.inventory.inventory_transaction import InventoryTransaction
@@ -71,9 +75,7 @@ class InventoryService:
                 "reorder_point and reorder_quantity cannot be negative"
             )
         if warehouse_location is not None and len(warehouse_location.strip()) > 100:
-            raise ValidationException(
-                "warehouse_location cannot exceed 100 characters"
-            )
+            raise ValidationException("warehouse_location cannot exceed 100 characters")
         if await self._variants.get_by_id(variant_id) is None:
             raise NotFoundException("ProductVariant", variant_id)
         if await self._inventory.get_by_variant_id(variant_id) is not None:

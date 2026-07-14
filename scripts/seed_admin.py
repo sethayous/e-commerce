@@ -37,7 +37,9 @@ async def seed_admin(session: AsyncSession) -> User:
     """Return the admin User, creating it first if it doesn't exist yet."""
     step("👤 Checking admin account…")
 
-    result = await session.execute(select(User).where(User.email == ADMIN_USER["email"]))
+    result = await session.execute(
+        select(User).where(User.email == ADMIN_USER["email"])
+    )
     existing = result.scalar_one_or_none()
     if existing is not None:
         success(f"Admin already exists ({ADMIN_USER['email']}).")

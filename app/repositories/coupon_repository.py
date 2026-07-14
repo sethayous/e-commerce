@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import Any, cast
 from uuid import UUID
 
 from sqlalchemy import func, or_, select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.marketing.coupon import Coupon
@@ -88,4 +90,4 @@ class CouponRepository(BaseRepository[Coupon]):
             .values(current_uses=Coupon.current_uses + 1)
         )
         await self._db.flush()
-        return bool(result.rowcount)
+        return bool(cast(CursorResult[Any], result).rowcount)

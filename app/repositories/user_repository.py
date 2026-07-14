@@ -26,9 +26,7 @@ class UserRepository(BaseRepository[User]):
 
     async def get_by_username(self, username: str) -> User | None:
         normalized = username.strip()
-        result = await self._db.execute(
-            select(User).where(User.username == normalized)
-        )
+        result = await self._db.execute(select(User).where(User.username == normalized))
         return result.scalar_one_or_none()
 
     async def get_by_email_or_username(self, identifier: str) -> User | None:

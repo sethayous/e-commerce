@@ -17,8 +17,14 @@ from app.services.order_service import OrderService
 router = APIRouter(prefix="/orders", tags=["Orders"])
 
 
-@router.post("/checkout", response_model=OrderResponse, status_code=status.HTTP_201_CREATED)
-async def checkout(payload: CheckoutRequest, current_user: CurrentUser, db: AsyncSession = Depends(get_db)):
+@router.post(
+    "/checkout", response_model=OrderResponse, status_code=status.HTTP_201_CREATED
+)
+async def checkout(
+    payload: CheckoutRequest,
+    current_user: CurrentUser,
+    db: AsyncSession = Depends(get_db),
+):
     return await OrderService(db).checkout(current_user.id, payload)
 
 
@@ -40,12 +46,16 @@ async def list_orders(
 
 
 @router.get("/{order_id}", response_model=OrderResponse)
-async def get_order(order_id: UUID, current_user: CurrentUser, db: AsyncSession = Depends(get_db)):
+async def get_order(
+    order_id: UUID, current_user: CurrentUser, db: AsyncSession = Depends(get_db)
+):
     return await OrderService(db).get_order(order_id, user_id=current_user.id)
 
 
 @router.post("/{order_id}/cancel", response_model=OrderResponse)
-async def cancel_order(order_id: UUID, current_user: CurrentUser, db: AsyncSession = Depends(get_db)):
+async def cancel_order(
+    order_id: UUID, current_user: CurrentUser, db: AsyncSession = Depends(get_db)
+):
     return await OrderService(db).cancel_order(
         order_id,
         current_user.id,
@@ -54,10 +64,17 @@ async def cancel_order(order_id: UUID, current_user: CurrentUser, db: AsyncSessi
 
 
 @router.post("/{order_id}/confirm", response_model=OrderResponse)
-async def confirm_order(order_id: UUID, current_user: AdminUser, db: AsyncSession = Depends(get_db)):
+async def confirm_order(
+    order_id: UUID, current_user: AdminUser, db: AsyncSession = Depends(get_db)
+):
     return await OrderService(db).confirm_order(order_id, performed_by=current_user.id)
 
 
 @router.patch("/{order_id}/status", response_model=OrderResponse)
-async def set_order_status(order_id: UUID, payload: OrderStatusRequest, current_user: AdminUser, db: AsyncSession = Depends(get_db)):
+async def set_order_status(
+    order_id: UUID,
+    payload: OrderStatusRequest,
+    current_user: AdminUser,
+    db: AsyncSession = Depends(get_db),
+):
     return await OrderService(db).set_status(order_id, payload.status)

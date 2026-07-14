@@ -20,15 +20,15 @@ class OrderItem(Base):
     __table_args__ = (
         CheckConstraint(
             "quantity > 0",
-            name="ck_order_items_quantity_positive",
+            name="quantity_positive",
         ),
         CheckConstraint(
             "unit_price >= 0",
-            name="ck_order_items_unit_price_nonnegative",
+            name="unit_price_nonnegative",
         ),
         CheckConstraint(
             "total_price >= 0",
-            name="ck_order_items_total_price_nonnegative",
+            name="total_price_nonnegative",
         ),
     )
 

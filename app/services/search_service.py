@@ -25,9 +25,7 @@ ES_BASE = str(
 
 PRODUCT_INDEX_MAPPING = {
     "settings": {
-        "number_of_shards": int(
-            getattr(settings, "ELASTICSEARCH_PRODUCT_SHARDS", 1)
-        ),
+        "number_of_shards": int(getattr(settings, "ELASTICSEARCH_PRODUCT_SHARDS", 1)),
         "number_of_replicas": int(
             getattr(settings, "ELASTICSEARCH_PRODUCT_REPLICAS", 0)
         ),

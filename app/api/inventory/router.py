@@ -29,13 +29,24 @@ async def _managed_variant(variant_id: UUID, actor: VendorUser, db: AsyncSession
 
 
 @router.get("/variants/{variant_id}", response_model=InventoryResponse)
-async def get_inventory(variant_id: UUID, current_user: VendorUser, db: AsyncSession = Depends(get_db)):
+async def get_inventory(
+    variant_id: UUID, current_user: VendorUser, db: AsyncSession = Depends(get_db)
+):
     await _managed_variant(variant_id, current_user, db)
     return await InventoryService(db).get_by_variant(variant_id)
 
 
-@router.post("/variants/{variant_id}", response_model=InventoryResponse, status_code=status.HTTP_201_CREATED)
-async def create_inventory(variant_id: UUID, payload: InventoryCreateRequest, current_user: VendorUser, db: AsyncSession = Depends(get_db)):
+@router.post(
+    "/variants/{variant_id}",
+    response_model=InventoryResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_inventory(
+    variant_id: UUID,
+    payload: InventoryCreateRequest,
+    current_user: VendorUser,
+    db: AsyncSession = Depends(get_db),
+):
     await _managed_variant(variant_id, current_user, db)
     return await InventoryService(db).create_for_variant(
         variant_id,
@@ -45,13 +56,23 @@ async def create_inventory(variant_id: UUID, payload: InventoryCreateRequest, cu
 
 
 @router.patch("/variants/{variant_id}", response_model=InventoryResponse)
-async def update_inventory(variant_id: UUID, payload: InventoryUpdateRequest, current_user: VendorUser, db: AsyncSession = Depends(get_db)):
+async def update_inventory(
+    variant_id: UUID,
+    payload: InventoryUpdateRequest,
+    current_user: VendorUser,
+    db: AsyncSession = Depends(get_db),
+):
     await _managed_variant(variant_id, current_user, db)
     return await InventoryService(db).update_configuration(variant_id, payload)
 
 
 @router.post("/variants/{variant_id}/adjustments", response_model=InventoryResponse)
-async def adjust_inventory(variant_id: UUID, payload: InventoryAdjustmentRequest, current_user: VendorUser, db: AsyncSession = Depends(get_db)):
+async def adjust_inventory(
+    variant_id: UUID,
+    payload: InventoryAdjustmentRequest,
+    current_user: VendorUser,
+    db: AsyncSession = Depends(get_db),
+):
     await _managed_variant(variant_id, current_user, db)
     return await InventoryService(db).adjust(
         variant_id,
@@ -60,7 +81,10 @@ async def adjust_inventory(variant_id: UUID, payload: InventoryAdjustmentRequest
     )
 
 
-@router.get("/variants/{variant_id}/transactions", response_model=PaginatedResponse[InventoryTransactionResponse])
+@router.get(
+    "/variants/{variant_id}/transactions",
+    response_model=PaginatedResponse[InventoryTransactionResponse],
+)
 async def list_transactions(
     variant_id: UUID,
     current_user: VendorUser,
@@ -79,5 +103,9 @@ async def list_transactions(
 
 
 @router.get("/low-stock", response_model=list[InventoryResponse])
-async def low_stock(current_user: AdminUser, limit: int = Query(default=100, ge=1, le=500), db: AsyncSession = Depends(get_db)):
+async def low_stock(
+    current_user: AdminUser,
+    limit: int = Query(default=100, ge=1, le=500),
+    db: AsyncSession = Depends(get_db),
+):
     return await InventoryService(db).list_low_stock(limit=limit)

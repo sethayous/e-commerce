@@ -1,20 +1,12 @@
 FROM python:3.13-slim
-
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
-
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
 WORKDIR /app
-
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    gcc \
-    libpq-dev \
-    && rm -rf /var/lib/apt/lists/*
-
-COPY requirements/base.txt .
-
-RUN pip install --upgrade pip \
- && pip install --no-cache-dir -r base.txt
-
-COPY . .
-
-CMD ["celery","-A","app.workers.tasks.celery_app","worker","--loglevel=info","--concurrency=4","--queues=default,emails,payments"]
+RUN apt-get update && apt-get install -y --no-install-recommends libpq5 \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system app \
+    && useradd --system --gid app --home-dir /app app
+COPY requirements/base.txt /tmp/requirements.txt
+RUN python -m pip install --upgrade pip && python -m pip install -r /tmp/requirements.txt
+COPY --chown=app:app . /app
+USER app
+CMD ["celery", "-A", "app.workers.tasks.celery_app", "worker", "--loglevel=info", "--queues=default,emails,payments"]

@@ -59,7 +59,8 @@ class AnalyticsService:
     async def get_revenue_summary(self, days: int = 30) -> dict:
         days = self._bounded(days, "days", minimum=1, maximum=366)
         cache_key = f"analytics:revenue:{days}"
-        if cached := await self._cache_get(cache_key):
+        cached = await self._cache_get(cache_key)
+        if isinstance(cached, dict):
             return cached
 
         since = datetime.now(UTC) - timedelta(days=days)
@@ -117,7 +118,8 @@ class AnalyticsService:
         days = self._bounded(days, "days", minimum=1, maximum=366)
         limit = self._bounded(limit, "limit", minimum=1, maximum=100)
         cache_key = f"analytics:top_products:{days}:{limit}"
-        if cached := await self._cache_get(cache_key):
+        cached = await self._cache_get(cache_key)
+        if isinstance(cached, list):
             return cached
 
         since = datetime.now(UTC) - timedelta(days=days)
@@ -152,7 +154,8 @@ class AnalyticsService:
     async def get_funnel_metrics(self, days: int = 7) -> dict:
         days = self._bounded(days, "days", minimum=1, maximum=366)
         cache_key = f"analytics:funnel:{days}"
-        if cached := await self._cache_get(cache_key):
+        cached = await self._cache_get(cache_key)
+        if isinstance(cached, dict):
             return cached
 
         since = datetime.now(UTC) - timedelta(days=days)
@@ -208,7 +211,8 @@ class AnalyticsService:
     async def get_customer_metrics(self, days: int = 30) -> dict:
         days = self._bounded(days, "days", minimum=1, maximum=366)
         cache_key = f"analytics:customers:{days}"
-        if cached := await self._cache_get(cache_key):
+        cached = await self._cache_get(cache_key)
+        if isinstance(cached, dict):
             return cached
 
         since = datetime.now(UTC) - timedelta(days=days)
@@ -269,7 +273,5 @@ class AnalyticsService:
         maximum: int,
     ) -> int:
         if not minimum <= value <= maximum:
-            raise ValidationException(
-                f"{name} must be between {minimum} and {maximum}"
-            )
+            raise ValidationException(f"{name} must be between {minimum} and {maximum}")
         return value

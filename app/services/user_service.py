@@ -8,7 +8,11 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions.http import ConflictException, NotFoundException, ValidationException
+from app.core.exceptions.http import (
+    ConflictException,
+    NotFoundException,
+    ValidationException,
+)
 from app.core.security.tokens import hash_password, verify_password
 from app.models.auth.user import User
 from app.models.enums.user import UserRole

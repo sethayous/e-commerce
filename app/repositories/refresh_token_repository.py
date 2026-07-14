@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import Any, cast
 from uuid import UUID
 
 from sqlalchemy import delete, select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.auth.refresh_token import RefreshToken
@@ -65,7 +67,7 @@ class RefreshTokenRepository(BaseRepository[RefreshToken]):
             .values(revoked=True)
         )
         await self._db.flush()
-        return bool(result.rowcount)
+        return bool(cast(CursorResult[Any], result).rowcount)
 
     async def revoke_all_for_user(self, user_id: UUID) -> int:
         result = await self._db.execute(
@@ -77,7 +79,7 @@ class RefreshTokenRepository(BaseRepository[RefreshToken]):
             .values(revoked=True)
         )
         await self._db.flush()
-        return int(result.rowcount or 0)
+        return int(cast(CursorResult[Any], result).rowcount or 0)
 
     async def delete_expired(self, *, now: datetime | None = None) -> int:
         current_time = now or datetime.now(timezone.utc)
@@ -85,4 +87,4 @@ class RefreshTokenRepository(BaseRepository[RefreshToken]):
             delete(RefreshToken).where(RefreshToken.expires_at <= current_time)
         )
         await self._db.flush()
-        return int(result.rowcount or 0)
+        return int(cast(CursorResult[Any], result).rowcount or 0)

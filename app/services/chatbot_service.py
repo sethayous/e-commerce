@@ -58,9 +58,7 @@ class ChatbotService:
             raise ValidationException("session_id cannot be empty")
         if len(normalized_session) > 255:
             raise ValidationException("session_id cannot exceed 255 characters")
-        conversation = await self._conversations.get_by_session_id(
-            normalized_session
-        )
+        conversation = await self._conversations.get_by_session_id(normalized_session)
         if conversation is None:
             raise NotFoundException("ChatbotConversation", normalized_session)
         return conversation

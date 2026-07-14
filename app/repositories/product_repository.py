@@ -6,8 +6,12 @@ from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import or_, select, update
+from sqlalchemy.engine import CursorResult
+from sqlalchemy.sql.elements import ColumnElement
+from typing import Any, cast
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from sqlalchemy.orm.interfaces import ORMOption
 
 from app.models.catalog.product import Product
 from app.models.catalog.product_variant import ProductVariant
@@ -24,8 +28,8 @@ _PRODUCT_SORT_COLUMNS = {
 }
 
 
-def _catalog_options(*, include_reviews: bool = False) -> list[object]:
-    options: list[object] = [
+def _catalog_options(*, include_reviews: bool = False) -> list[ORMOption]:
+    options: list[ORMOption] = [
         selectinload(Product.category),
         selectinload(Product.images),
         selectinload(Product.variants).selectinload(ProductVariant.inventory),
@@ -83,7 +87,7 @@ class ProductRepository(BaseRepository[Product]):
         sort_by: str = "created_at",
         sort_dir: str = "desc",
     ) -> PageResult[Product]:
-        filters = []
+        filters: list[ColumnElement[bool]] = []
         if active_only:
             filters.append(Product.is_active.is_(True))
 
@@ -152,7 +156,7 @@ class ProductRepository(BaseRepository[Product]):
             .values(view_count=Product.view_count + 1)
         )
         await self._db.flush()
-        return bool(result.rowcount)
+        return bool(cast(CursorResult[Any], result).rowcount)
 
     async def get_featured(self, *, limit: int = 10) -> list[Product]:
         return await self.get_all(

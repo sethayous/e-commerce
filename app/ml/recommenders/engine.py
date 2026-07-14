@@ -1,301 +1,353 @@
-"""
-Recommendation Engine.
+"""Online recommendation serving without heavyweight ML dependencies.
 
-Implements a two-tier recommendation strategy:
-
-  Tier 1 – Popularity-based (cold start / anonymous users):
-    Returns top-N products by purchase frequency in the last 30 days.
-
-  Tier 2 – Collaborative Filtering (warm users with ≥ MIN_INTERACTIONS events):
-    Uses a user-item interaction matrix with implicit feedback.
-    Cosine similarity between user vectors to find nearest neighbors.
-    Recommends products liked by similar users but not yet seen by this user.
-
-  Category-based:
-    Used for "more like this" sections on product detail pages.
-
-In production the model is trained offline via a Celery periodic task
-and cached in Redis. This module serves the cached recommendations.
-
-Future: Swap the sklearn CF for a PyTorch-based model or a dedicated
-recommendation service (e.g. Amazon Personalize, Google Recommendations AI).
+Training happens in the dedicated ML worker. The API process only reads
+precomputed rankings from Redis or the atomic on-disk artifact and falls back
+to bounded SQL queries when no trained bundle is available.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import threading
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any, ClassVar
 from uuid import UUID
 
-import numpy as np
-import pandas as pd
-from sklearn.metrics.pairwise import cosine_similarity
-from sqlalchemy import func, select
+from redis.asyncio import Redis
+from sqlalchemy import and_, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config.settings import settings
+from app.ml.artifacts import load_bundle
 from app.models.analytics.behavior_event import BehaviorEvent
 from app.models.catalog.product import Product
 from app.models.enums.analytics import EventType
 
 logger = logging.getLogger(__name__)
 
-# Weight of each event type for implicit feedback scoring
-EVENT_WEIGHTS: dict[str, float] = {
-    EventType.VIEW: 1.0,
-    EventType.ADD_TO_CART: 3.0,
-    EventType.WISHLIST: 2.0,
-    EventType.PURCHASE: 5.0,
-}
+_ACTIVE_VERSION_KEY = "ml:recommendations:active_version"
+_KEY_PREFIX = "ml:recommendations"
 
 
 class RecommendationEngine:
-    """
-    Stateless recommendation engine.
-    Weights and interaction data are loaded fresh on each call (with Redis caching).
-    """
+    """Serve precomputed hybrid recommendations with graceful fallbacks."""
 
-    def __init__(self, db: AsyncSession, redis_client=None) -> None:
+    _artifact_cache: ClassVar[dict[str, Any] | None] = None
+    _artifact_mtime_ns: ClassVar[int | None] = None
+    _artifact_cached_path: ClassVar[Path | None] = None
+    _artifact_lock: ClassVar[threading.Lock] = threading.Lock()
+
+    def __init__(
+        self,
+        db: AsyncSession,
+        redis_client: Redis | None = None,
+        *,
+        artifact_path: Path | None = None,
+    ) -> None:
         self._db = db
         self._redis = redis_client
+        self._artifact_path = artifact_path or settings.ML_ARTIFACT_PATH
 
-    # ── Public API ────────────────────────────────────────────────────────────
-    async def get_recommendations(
+    async def recommend(
         self,
         user_id: UUID | None = None,
         limit: int = settings.RECOMMENDATION_BATCH_SIZE,
-    ) -> list[dict]:
-        """
-        Entry point. Selects the appropriate strategy based on user history.
-        Returns a list of {product_id, score, strategy} dicts.
-        """
-        if user_id is None:
-            return await self._popular_products(limit)
+    ) -> list[dict[str, Any]]:
+        """Return personalized results, then popularity-based results."""
+        bounded_limit = self._bounded_limit(limit)
+        if user_id is not None:
+            cached = await self._read_redis_ranking(f"user:{user_id}")
+            if cached:
+                active = await self._active_only(cached, bounded_limit)
+                if active:
+                    return active
 
-        interaction_count = await self._count_user_interactions(user_id)
-        if interaction_count < settings.MIN_INTERACTIONS_FOR_CF:
-            # Cold start – fall back to popular products
-            return await self._popular_products(limit)
+        popular = await self._read_redis_ranking("popular")
+        if popular:
+            active = await self._active_only(popular, bounded_limit)
+            if active:
+                return active
 
-        cf_recs = await self._collaborative_filter(
-            user_id,
-            limit,
-        )
-        if not cf_recs:
-            return await self._popular_products(limit)
-        return cf_recs
+        bundle = await self._load_artifact()
+        if bundle:
+            if user_id is not None:
+                personalized = self._ranking_from_bundle(
+                    bundle.get("users", {}).get(str(user_id))
+                )
+                if personalized:
+                    active = await self._active_only(personalized, bounded_limit)
+                    if active:
+                        return active
+            artifact_popular = self._ranking_from_bundle(bundle.get("popular"))
+            if artifact_popular:
+                active = await self._active_only(artifact_popular, bounded_limit)
+                if active:
+                    return active
 
-    async def get_similar_products(
-        self, product_id: UUID, limit: int = 8
-    ) -> list[dict]:
-        """Category + attribute based similarity for 'You may also like' sections."""
-        cache_key = f"recs:similar:{product_id}:{limit}"
-        cached = await self._cache_get(cache_key)
+        return await self._sql_personalized_fallback(user_id, bounded_limit)
+
+    async def similar_products(
+        self,
+        product_id: UUID,
+        limit: int = 8,
+    ) -> list[dict[str, Any]]:
+        """Return precomputed item-to-item neighbors or a category fallback."""
+        bounded_limit = self._bounded_limit(limit)
+        cached = await self._read_redis_ranking(f"product:{product_id}")
         if cached:
-            return cached
+            active = await self._active_only(cached, bounded_limit)
+            if active:
+                return active
 
-        # Products in same category, sorted by purchase frequency
-        product = await self._db.get(
-            Product,
-            product_id,
-        )
-        if not product:
+        bundle = await self._load_artifact()
+        if bundle:
+            ranking = self._ranking_from_bundle(
+                bundle.get("products", {}).get(str(product_id))
+            )
+            if ranking:
+                active = await self._active_only(ranking, bounded_limit)
+                if active:
+                    return active
+
+        return await self._sql_similar_fallback(product_id, bounded_limit)
+
+    # Compatibility aliases for earlier callers.
+    get_recommendations = recommend
+    get_similar_products = similar_products
+
+    async def status(self) -> dict[str, Any]:
+        """Return the active serving source and non-sensitive model metadata."""
+        version: str | None = None
+        if self._redis is not None:
+            try:
+                version = await self._redis.get(_ACTIVE_VERSION_KEY)
+            except Exception as exc:  # Redis is optional for serving.
+                logger.warning("Could not read ML version from Redis: %s", exc)
+
+        bundle = await self._load_artifact()
+        return {
+            "ready": bool(version or bundle),
+            "active_version": version or (bundle or {}).get("version"),
+            "generated_at": (bundle or {}).get("generated_at"),
+            "metrics": (bundle or {}).get("metrics", {}),
+            "source": "redis" if version else "artifact" if bundle else "sql_fallback",
+        }
+
+    async def _read_redis_ranking(self, suffix: str) -> list[dict[str, Any]]:
+        if self._redis is None:
+            return []
+        try:
+            version = await self._redis.get(_ACTIVE_VERSION_KEY)
+            if not version:
+                return []
+            raw = await self._redis.get(f"{_KEY_PREFIX}:{version}:{suffix}")
+            if not raw:
+                return []
+            parsed = json.loads(raw)
+            return self._ranking_from_bundle(parsed)
+        except Exception as exc:
+            logger.warning("Recommendation Redis read failed; using fallback: %s", exc)
             return []
 
-        result = await self._db.execute(
-            select(Product.id, func.count(BehaviorEvent.id).label("score"))
-            .join(BehaviorEvent, BehaviorEvent.product_id == Product.id, isouter=True)
-            .where(
-                Product.category_id == product.category_id,
-                Product.id != product_id,
-                Product.is_active,
-                BehaviorEvent.event_type == EventType.PURCHASE,
+    async def _load_artifact(self) -> dict[str, Any] | None:
+        try:
+            stat = await asyncio.to_thread(self._artifact_path.stat)
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            logger.warning(
+                "Could not inspect ML artifact %s: %s", self._artifact_path, exc
             )
-            .group_by(Product.id)
-            .order_by(func.count(BehaviorEvent.id).desc())
-            .limit(limit)
-        )
-        recs = [
-            {
-                "product_id": str(row.id),
-                "score": float(row.score or 0),
-                "strategy": "category",
-            }
-            for row in result.all()
-        ]
-        await self._cache_set(
-            cache_key,
-            recs,
-            ttl=300,
-        )
-        return recs
+            return None
 
-    # ── Strategies ────────────────────────────────────────────────────────────
-    async def _popular_products(self, limit: int) -> list[dict]:
-        """Top-N products by weighted interaction score in the last 30 days."""
-        cache_key = f"recs:popular:{limit}"
-        cached = await self._cache_get(cache_key)
-        if cached:
-            return cached
+        cls = type(self)
+        if (
+            cls._artifact_cache is not None
+            and cls._artifact_cached_path == self._artifact_path
+            and cls._artifact_mtime_ns == stat.st_mtime_ns
+        ):
+            return cls._artifact_cache
+
+        try:
+            return await asyncio.to_thread(
+                self._load_artifact_synchronously,
+                self._artifact_path,
+                stat.st_mtime_ns,
+            )
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            logger.exception("Could not load recommendation artifact: %s", exc)
+            return None
+
+    @classmethod
+    def _load_artifact_synchronously(
+        cls,
+        path: Path,
+        expected_mtime_ns: int,
+    ) -> dict[str, Any] | None:
+        with cls._artifact_lock:
+            latest_mtime_ns = path.stat().st_mtime_ns
+            if (
+                cls._artifact_cache is not None
+                and cls._artifact_cached_path == path
+                and cls._artifact_mtime_ns == latest_mtime_ns
+            ):
+                return cls._artifact_cache
+            bundle = load_bundle(path)
+            cls._artifact_cache = bundle
+            cls._artifact_cached_path = path
+            cls._artifact_mtime_ns = latest_mtime_ns or expected_mtime_ns
+            return bundle
+
+    async def _active_only(
+        self,
+        ranking: list[dict[str, Any]],
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        candidates = ranking[: min(len(ranking), max(limit * 3, limit))]
+        if not candidates:
+            return []
+        ids = [UUID(str(item["product_id"])) for item in candidates]
+        result = await self._db.execute(
+            select(Product.id).where(
+                Product.id.in_(ids),
+                Product.is_active.is_(True),
+            )
+        )
+        active_ids = set(result.scalars().all())
+        return [
+            item for item in candidates if UUID(str(item["product_id"])) in active_ids
+        ][:limit]
+
+    async def _sql_personalized_fallback(
+        self,
+        user_id: UUID | None,
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        seen_ids: set[UUID] = set()
+        category_ids: list[UUID] = []
+        if user_id is not None:
+            recent = await self._db.execute(
+                select(BehaviorEvent.product_id, Product.category_id)
+                .join(Product, Product.id == BehaviorEvent.product_id)
+                .where(
+                    BehaviorEvent.user_id == user_id,
+                    BehaviorEvent.product_id.is_not(None),
+                    Product.is_active.is_(True),
+                )
+                .order_by(BehaviorEvent.created_at.desc())
+                .limit(100)
+            )
+            for product_id, category_id in recent.all():
+                if product_id is not None:
+                    seen_ids.add(product_id)
+                if category_id is not None and category_id not in category_ids:
+                    category_ids.append(category_id)
 
         since = datetime.now(UTC) - timedelta(days=30)
+        weighted_score = func.coalesce(
+            func.sum(
+                case(
+                    (BehaviorEvent.event_type == EventType.PURCHASE, 5.0),
+                    (BehaviorEvent.event_type == EventType.ADD_TO_CART, 3.0),
+                    (BehaviorEvent.event_type == EventType.WISHLIST, 2.0),
+                    (BehaviorEvent.event_type == EventType.CLICK, 1.5),
+                    (BehaviorEvent.event_type == EventType.VIEW, 1.0),
+                    else_=0.0,
+                )
+            ),
+            0.0,
+        )
+        stmt = (
+            select(Product.id, weighted_score.label("score"))
+            .outerjoin(
+                BehaviorEvent,
+                and_(
+                    BehaviorEvent.product_id == Product.id,
+                    BehaviorEvent.created_at >= since,
+                ),
+            )
+            .where(Product.is_active.is_(True))
+        )
+        if category_ids:
+            stmt = stmt.where(Product.category_id.in_(category_ids))
+        if seen_ids:
+            stmt = stmt.where(Product.id.not_in(seen_ids))
         result = await self._db.execute(
-            select(
-                BehaviorEvent.product_id,
-                func.count(BehaviorEvent.id).label("count"),
-            )
-            .where(
-                BehaviorEvent.product_id.isnot(None),
-                BehaviorEvent.event_type == EventType.PURCHASE,
-                BehaviorEvent.created_at >= since,
-            )
-            .group_by(BehaviorEvent.product_id)
-            .order_by(func.count(BehaviorEvent.id).desc())
+            stmt.group_by(Product.id)
+            .order_by(weighted_score.desc(), Product.average_rating.desc(), Product.id)
             .limit(limit)
         )
-        recs = [
+        strategy = "behavior_popular_fallback" if category_ids else "popular_fallback"
+        return [
             {
-                "product_id": str(row.product_id),
-                "score": float(row.count),
-                "strategy": "popular",
+                "product_id": str(product_id),
+                "score": float(score or 0.0),
+                "strategy": strategy,
             }
-            for row in result.all()
+            for product_id, score in result.all()
         ]
-        await self._cache_set(cache_key, recs, ttl=600)
-        return recs
 
-    async def _collaborative_filter(self, user_id: UUID, limit: int) -> list[dict]:
-        """
-        Memory-based collaborative filtering using cosine similarity.
-
-        Steps:
-          1. Build a user × product implicit feedback matrix
-          2. Compute cosine similarity between the target user and all others
-          3. Find top-K similar users
-          4. Score unseen products by weighted neighbor interactions
-          5. Return top-N products
-        """
-        cache_key = f"recs:cf:{user_id}:{limit}"
-        cached = await self._cache_get(cache_key)
-        if cached:
-            return cached
-
-        since = datetime.now(UTC) - timedelta(days=90)
-
-        # Load interaction events for all users in the window
+    async def _sql_similar_fallback(
+        self,
+        product_id: UUID,
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        source = await self._db.get(Product, product_id)
+        if source is None or not source.is_active:
+            return []
+        purchase_count = func.count(BehaviorEvent.id)
         result = await self._db.execute(
-            select(
-                BehaviorEvent.user_id,
-                BehaviorEvent.product_id,
-                BehaviorEvent.event_type,
-                func.count(BehaviorEvent.id).label("count"),
+            select(Product.id, purchase_count.label("score"))
+            .outerjoin(
+                BehaviorEvent,
+                and_(
+                    BehaviorEvent.product_id == Product.id,
+                    BehaviorEvent.event_type == EventType.PURCHASE,
+                ),
             )
             .where(
-                BehaviorEvent.user_id.isnot(None),
-                BehaviorEvent.product_id.isnot(None),
-                BehaviorEvent.event_type.in_(list(EVENT_WEIGHTS.keys())),
-                BehaviorEvent.created_at >= since,
+                Product.category_id == source.category_id,
+                Product.id != product_id,
+                Product.is_active.is_(True),
             )
-            .group_by(
-                BehaviorEvent.user_id,
-                BehaviorEvent.product_id,
-                BehaviorEvent.event_type,
-            )
+            .group_by(Product.id)
+            .order_by(purchase_count.desc(), Product.average_rating.desc(), Product.id)
+            .limit(limit)
         )
-        rows = result.all()
-
-        if not rows:
-            return []
-
-        # Build DataFrame
-        df = pd.DataFrame(
-            rows,
-            columns=[
-                "user_id",
-                "product_id",
-                "event_type",
-                "count",
-            ],
-        )
-        df["weight"] = df["event_type"].map(EVENT_WEIGHTS).fillna(1.0)
-        df["score"] = df["count"] * df["weight"]
-
-        # Aggregate to user × product matrix
-        matrix_df = (
-            df.groupby(["user_id", "product_id"])["score"]
-            .sum()
-            .reset_index()
-            .pivot(
-                index="user_id",
-                columns="product_id",
-                values="score",
-            )
-            .fillna(0)
-        )
-
-        user_id_str = str(user_id)
-        if user_id_str not in matrix_df.index:
-            return []
-
-        # Cosine similarity
-        user_vectors = matrix_df.values
-        user_index = list(matrix_df.index).index(user_id_str)
-        similarities = cosine_similarity(
-            user_vectors[user_index : user_index + 1], user_vectors
-        )[0]
-
-        # Top-10 similar users (exclude self)
-        top_k = min(10, len(similarities) - 1)
-        similar_indices = np.argsort(similarities)[::-1][1 : top_k + 1]
-        similar_users = [matrix_df.index[i] for i in similar_indices]
-        similar_weights = [similarities[i] for i in similar_indices]
-
-        # Products already interacted with by target user
-        seen_products = set(matrix_df.columns[matrix_df.loc[user_id_str] > 0])
-
-        # Score unseen products
-        product_scores: dict[str, float] = {}
-        for neighbor, weight in zip(similar_users, similar_weights):
-            neighbor_row = matrix_df.loc[neighbor]
-            for product_id_str, score in neighbor_row.items():
-                if score > 0 and str(product_id_str) not in seen_products:
-                    product_scores[str(product_id_str)] = (
-                        product_scores.get(str(product_id_str), 0) + score * weight
-                    )
-
-        sorted_products = sorted(
-            product_scores.items(), key=lambda x: x[1], reverse=True
-        )[:limit]
-        recs = [
-            {"product_id": pid, "score": score, "strategy": "collaborative_filter"}
-            for pid, score in sorted_products
+        return [
+            {
+                "product_id": str(candidate_id),
+                "score": float(score or 0.0),
+                "strategy": "category_fallback",
+            }
+            for candidate_id, score in result.all()
         ]
 
-        await self._cache_set(cache_key, recs, ttl=300)
-        return recs
+    @staticmethod
+    def _ranking_from_bundle(value: Any) -> list[dict[str, Any]]:
+        if not isinstance(value, list):
+            return []
+        output: list[dict[str, Any]] = []
+        for item in value:
+            if not isinstance(item, dict) or not item.get("product_id"):
+                continue
+            try:
+                UUID(str(item["product_id"]))
+                score = float(item.get("score", 0.0))
+            except (TypeError, ValueError):
+                continue
+            output.append(
+                {
+                    "product_id": str(item["product_id"]),
+                    "score": max(0.0, score),
+                    "strategy": str(item.get("strategy", "hybrid")),
+                }
+            )
+        return output
 
-    async def _count_user_interactions(self, user_id: UUID) -> int:
-        result = await self._db.execute(
-            select(func.count(BehaviorEvent.id)).where(BehaviorEvent.user_id == user_id)
-        )
-        return result.scalar_one() or 0
-
-    # ── Cache helpers ─────────────────────────────────────────────────────────
-    async def _cache_get(self, key: str) -> list | None:
-        if not self._redis:
-            return None
-        try:
-            data = await self._redis.get(key)
-            return json.loads(data) if data else None
-        except Exception as exc:
-            logger.warning("Redis cache get failed: %s", exc)
-            return None
-
-    async def _cache_set(self, key: str, value: list, ttl: int = 300) -> None:
-        if not self._redis:
-            return
-        try:
-            await self._redis.setex(key, ttl, json.dumps(value))
-        except Exception as exc:
-            logger.warning("Redis cache set failed: %s", exc)
+    @staticmethod
+    def _bounded_limit(limit: int) -> int:
+        return max(1, min(int(limit), settings.ML_MAX_RECOMMENDATIONS, 100))

@@ -13,6 +13,7 @@ from uuid import UUID
 
 from sqlalchemy import exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.interfaces import ORMOption
 from sqlalchemy.sql.elements import ColumnElement
 
 from app.core.database.session import Base
@@ -49,10 +50,10 @@ class BaseRepository(Generic[ModelT]):
         self,
         record_id: UUID,
         *,
-        options: Sequence[Any] | None = None,
+        options: Sequence[ORMOption] | None = None,
         for_update: bool = False,
     ) -> ModelT | None:
-        stmt = select(self._model).where(self._model.id == record_id)
+        stmt = select(self._model).where(getattr(self._model, "id") == record_id)
         if options:
             stmt = stmt.options(*options)
         if for_update:
@@ -65,7 +66,7 @@ class BaseRepository(Generic[ModelT]):
         self,
         record_id: UUID,
         *,
-        options: Sequence[Any] | None = None,
+        options: Sequence[ORMOption] | None = None,
         for_update: bool = False,
     ) -> ModelT:
         """Return a record or raise the project's existing not-found error."""
@@ -86,7 +87,7 @@ class BaseRepository(Generic[ModelT]):
         *,
         filters: Sequence[ColumnElement[bool]] | None = None,
         order_by: Any | None = None,
-        options: Sequence[Any] | None = None,
+        options: Sequence[ORMOption] | None = None,
         for_update: bool = False,
     ) -> ModelT | None:
         stmt = select(self._model)
@@ -112,7 +113,7 @@ class BaseRepository(Generic[ModelT]):
         limit: int = 20,
         filters: Sequence[ColumnElement[bool]] | None = None,
         order_by: Any | None = None,
-        options: Sequence[Any] | None = None,
+        options: Sequence[ORMOption] | None = None,
     ) -> list[ModelT]:
         if offset < 0:
             raise ValueError("offset must be greater than or equal to zero")
@@ -214,7 +215,7 @@ class BaseRepository(Generic[ModelT]):
         page_size: int = 20,
         filters: Sequence[ColumnElement[bool]] | None = None,
         order_by: Any | None = None,
-        options: Sequence[Any] | None = None,
+        options: Sequence[ORMOption] | None = None,
     ) -> PageResult[ModelT]:
         if page < 1:
             raise ValueError("page must be greater than or equal to one")

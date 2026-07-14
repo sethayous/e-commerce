@@ -6,7 +6,11 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions.http import ForbiddenException, NotFoundException, ValidationException
+from app.core.exceptions.http import (
+    ForbiddenException,
+    NotFoundException,
+    ValidationException,
+)
 from app.models.auth.user import User
 from app.models.catalog.product import Product
 from app.models.catalog.product_image import ProductImage
@@ -74,7 +78,7 @@ class ProductImageService:
         product = await self._products.get_or_raise(image.product_id)
         self._authorize_owner(product, actor)
 
-        values = {}
+        values: dict[str, object] = {}
         if url is not None:
             normalized_url = url.strip()
             if not normalized_url:

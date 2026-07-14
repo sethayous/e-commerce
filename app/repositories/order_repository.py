@@ -7,6 +7,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from sqlalchemy.orm.interfaces import ORMOption
 
 from app.models.enums.order import OrderStatus
 from app.models.orders.order import Order
@@ -14,7 +15,7 @@ from app.models.orders.order_item import OrderItem
 from app.repositories.base import BaseRepository, PageResult
 
 
-def _order_options() -> list[object]:
+def _order_options() -> list[ORMOption]:
     return [
         selectinload(Order.items).selectinload(OrderItem.product),
         selectinload(Order.items).selectinload(OrderItem.variant),
@@ -91,9 +92,7 @@ class OrderRepository(BaseRepository[Order]):
 
     async def get_pending_orders(self, limit: int = 100) -> list[Order]:
         return await self.get_all(
-            filters=[
-                Order.status.in_([OrderStatus.PENDING, OrderStatus.CONFIRMED])
-            ],
+            filters=[Order.status.in_([OrderStatus.PENDING, OrderStatus.CONFIRMED])],
             order_by=Order.created_at.asc(),
             options=[selectinload(Order.items)],
             limit=limit,

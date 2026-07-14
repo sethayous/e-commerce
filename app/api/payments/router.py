@@ -17,7 +17,11 @@ router = APIRouter(prefix="/payments", tags=["Payments"])
 
 
 @router.post("/process", response_model=PaymentResponse)
-async def process_payment(payload: PaymentProcessRequest, current_user: CurrentUser, db: AsyncSession = Depends(get_db)):
+async def process_payment(
+    payload: PaymentProcessRequest,
+    current_user: CurrentUser,
+    db: AsyncSession = Depends(get_db),
+):
     order = await OrderService(db).get_order(payload.order_id, user_id=current_user.id)
     return await PaymentService(db).process_payment(
         order,
@@ -28,7 +32,9 @@ async def process_payment(payload: PaymentProcessRequest, current_user: CurrentU
 
 
 @router.get("/orders/{order_id}", response_model=PaymentResponse)
-async def get_order_payment(order_id: UUID, current_user: CurrentUser, db: AsyncSession = Depends(get_db)):
+async def get_order_payment(
+    order_id: UUID, current_user: CurrentUser, db: AsyncSession = Depends(get_db)
+):
     order = await OrderService(db).get_order(order_id, user_id=current_user.id)
     if order.payment is None:
         raise NotFoundException("Payment", order_id)
@@ -36,7 +42,12 @@ async def get_order_payment(order_id: UUID, current_user: CurrentUser, db: Async
 
 
 @router.post("/orders/{order_id}/refund", response_model=PaymentResponse)
-async def refund_payment(order_id: UUID, payload: RefundPaymentRequest, current_user: AdminUser, db: AsyncSession = Depends(get_db)):
+async def refund_payment(
+    order_id: UUID,
+    payload: RefundPaymentRequest,
+    current_user: AdminUser,
+    db: AsyncSession = Depends(get_db),
+):
     order = await OrderService(db).get_order(order_id)
     if order.payment is None:
         raise NotFoundException("Payment", order_id)

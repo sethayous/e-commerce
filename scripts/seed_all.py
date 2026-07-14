@@ -76,10 +76,16 @@ async def seed_all() -> None:
 
     print("\n✅ Seed complete!")
     print(f"\n  Admin:     {ADMIN_USER['email']} / {ADMIN_USER['password']}")
-    print(f"  Vendors:   {vendors[0].user.email} … {vendors[-1].user.email}  (password: {VENDOR_PASSWORD})")
-    print(f"  Customers: {customers[0].email} … {customers[-1].email}  (password: {CUSTOMER_PASSWORD})")
+    print(
+        f"  Vendors:   {vendors[0].user.email} … {vendors[-1].user.email}  (password: {VENDOR_PASSWORD})"
+    )
+    print(
+        f"  Customers: {customers[0].email} … {customers[-1].email}  (password: {CUSTOMER_PASSWORD})"
+    )
     print(f"  Products:  {len(products)} created this run")
-    print("\n  Run this script again anytime for another 10 vendors, 10 customers, and 100 products.")
+    print(
+        "\n  Run this script again anytime for another 10 vendors, 10 customers, and 100 products."
+    )
     print("  API docs: http://localhost:8000/docs")
 
 

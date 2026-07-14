@@ -16,7 +16,9 @@ from app.services.review_service import ReviewService
 router = APIRouter(tags=["Reviews"])
 
 
-@router.get("/products/{product_id}/reviews", response_model=PaginatedResponse[ReviewResponse])
+@router.get(
+    "/products/{product_id}/reviews", response_model=PaginatedResponse[ReviewResponse]
+)
 async def list_product_reviews(
     product_id: UUID,
     page: int = Query(default=1, ge=1),
@@ -32,8 +34,17 @@ async def list_product_reviews(
     return paginated_payload(result, ReviewResponse)
 
 
-@router.post("/products/{product_id}/reviews", response_model=ReviewResponse, status_code=status.HTTP_201_CREATED)
-async def create_product_review(product_id: UUID, payload: ReviewSubmissionRequest, current_user: CurrentUser, db: AsyncSession = Depends(get_db)):
+@router.post(
+    "/products/{product_id}/reviews",
+    response_model=ReviewResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_product_review(
+    product_id: UUID,
+    payload: ReviewSubmissionRequest,
+    current_user: CurrentUser,
+    db: AsyncSession = Depends(get_db),
+):
     return await ReviewService(db).submit_review(
         current_user.id,
         product_id,
@@ -44,20 +55,34 @@ async def create_product_review(product_id: UUID, payload: ReviewSubmissionReque
 
 
 @router.patch("/reviews/{review_id}", response_model=ReviewResponse)
-async def update_review(review_id: UUID, payload: ReviewUpdateRequest, current_user: CurrentUser, db: AsyncSession = Depends(get_db)):
+async def update_review(
+    review_id: UUID,
+    payload: ReviewUpdateRequest,
+    current_user: CurrentUser,
+    db: AsyncSession = Depends(get_db),
+):
     return await ReviewService(db).update(review_id, current_user.id, payload)
 
 
 @router.delete("/reviews/{review_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_review(review_id: UUID, current_user: CurrentUser, db: AsyncSession = Depends(get_db)) -> None:
+async def delete_review(
+    review_id: UUID, current_user: CurrentUser, db: AsyncSession = Depends(get_db)
+) -> None:
     await ReviewService(db).delete(review_id, current_user.id)
 
 
 @router.post("/reviews/{review_id}/helpful", response_model=ReviewResponse)
-async def mark_helpful(review_id: UUID, current_user: CurrentUser, db: AsyncSession = Depends(get_db)):
+async def mark_helpful(
+    review_id: UUID, current_user: CurrentUser, db: AsyncSession = Depends(get_db)
+):
     return await ReviewService(db).mark_helpful(review_id, current_user.id)
 
 
 @router.patch("/reviews/{review_id}/moderation", response_model=ReviewResponse)
-async def moderate_review(review_id: UUID, payload: ReviewModerationRequest, current_user: AdminUser, db: AsyncSession = Depends(get_db)):
+async def moderate_review(
+    review_id: UUID,
+    payload: ReviewModerationRequest,
+    current_user: AdminUser,
+    db: AsyncSession = Depends(get_db),
+):
     return await ReviewService(db).moderate_review(review_id, payload.approved)

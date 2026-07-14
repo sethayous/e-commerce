@@ -1,35 +1,26 @@
-# ════════════════════════════════════════════════════════════════════
-# Dockerfile.api — FastAPI Backend (Multi-stage)
-# ════════════════════════════════════════════════════════════════════
-# Stages:
-#   base        — common Python environment + system deps
-#   development — hot-reload, dev tools
-#   production  — minimal, non-root, optimized
-
 FROM python:3.13-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
 
 WORKDIR /app
-
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    gcc \
-    curl \
-    libpq-dev \
-    && rm -rf /var/lib/apt/lists/*
+      curl libpq5 \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system app \
+    && useradd --system --gid app --home-dir /app app
 
-COPY requirements/base.txt .
+COPY requirements/base.txt /tmp/requirements.txt
+RUN python -m pip install --upgrade pip \
+    && python -m pip install -r /tmp/requirements.txt
 
-RUN pip install --upgrade pip \
- && pip install --no-cache-dir -r base.txt
-
-COPY --chown=app:app . .
-
-RUN groupadd -r app && useradd -r -g app app
+COPY --chown=app:app . /app
+RUN chmod +x /app/docker/docker-entrypoint.sh \
+    && mkdir -p /app/data/ml /app/app/static/products \
+    && chown -R app:app /app/data /app/app/static
 
 USER app
-
 EXPOSE 8000
-
-CMD ["gunicorn", "app.main:app", "-k", "uvicorn.workers.UvicornWorker","-w","4","-b","0.0.0.0:8000"]
+ENTRYPOINT ["/app/docker/docker-entrypoint.sh"]
+CMD ["gunicorn", "app.main:app", "-k", "uvicorn.workers.UvicornWorker", "-w", "2", "-b", "0.0.0.0:8000", "--access-logfile", "-"]
