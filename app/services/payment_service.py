@@ -1,108 +1,94 @@
-"""
-Payment abstraction layer.
-
-Implements the Gateway pattern: a common PaymentGateway interface with
-concrete implementations for each provider. The PaymentService selects
-the correct gateway at runtime based on the provider name.
-
-Adding a new payment provider:
-  1. Create a class that extends PaymentGateway
-  2. Implement the three abstract methods
-  3. Register it in GATEWAY_REGISTRY
-
-This design allows swapping / adding gateways without touching business logic.
-"""
+"""Payment gateway abstraction and payment orchestration."""
 
 from __future__ import annotations
 
 import abc
+import asyncio
 import logging
 from dataclasses import dataclass, field
 from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
-import stripe
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config.settings import settings
-from app.core.exceptions.http import PaymentException
+from app.core.exceptions.http import PaymentException, ValidationException
+from app.models.enums.order import OrderStatus
 from app.models.enums.payment import PaymentProvider, PaymentStatus
 from app.models.orders.order import Order
 from app.models.payments.payment import Payment
+from app.repositories.order_repository import OrderRepository
+from app.repositories.payment_repository import PaymentRepository
+from app.services.common import money
+
+try:
+    import stripe  # type: ignore
+except ImportError:  # pragma: no cover - depends on optional runtime package
+    stripe = None
 
 logger = logging.getLogger(__name__)
-
-
-# ── Value objects ─────────────────────────────────────────────────────────────
 
 
 @dataclass(frozen=True)
 class ChargeRequest:
     order_id: UUID
-    amount: Decimal  # in the currency's major unit (USD dollars, not cents)
-    currency: str  # ISO 4217: USD, EUR, KHR …
+    amount: Decimal
+    currency: str
     description: str
-    customer_email: str
-    metadata: dict = field(default_factory=dict)
-    payment_method_token: str | None = None  # e.g. Stripe PaymentMethod ID
+    customer_email: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+    payment_method_token: str | None = None
 
 
 @dataclass(frozen=True)
 class ChargeResult:
     success: bool
-    provider_payment_id: str
+    provider_payment_id: str | None
     amount_charged: Decimal
     currency: str
-    status: str
-    raw_response: dict = field(default_factory=dict)
+    payment_status: PaymentStatus
+    raw_response: dict[str, Any] = field(default_factory=dict)
     error_message: str | None = None
+    confirm_order: bool = True
 
 
 @dataclass(frozen=True)
 class RefundRequest:
     provider_payment_id: str
-    amount: Decimal | None = None  # None = full refund
+    amount: Decimal | None = None
     reason: str = "requested_by_customer"
 
 
-# ── Abstract gateway ──────────────────────────────────────────────────────────
-
-
 class PaymentGateway(abc.ABC):
-    """Common interface every payment provider must implement."""
-
     @abc.abstractmethod
     async def charge(self, request: ChargeRequest) -> ChargeResult:
-        """Initiate a payment charge."""
-        ...
+        """Initiate or register a payment."""
 
     @abc.abstractmethod
     async def refund(self, request: RefundRequest) -> ChargeResult:
         """Issue a full or partial refund."""
-        ...
 
     @abc.abstractmethod
     async def verify_webhook(self, payload: bytes, signature: str) -> dict:
-        """
-        Verify and parse an incoming webhook event from the gateway.
-        Raises PaymentException on invalid signature.
-        Returns the parsed event dict.
-        """
-        ...
-
-
-# ── Stripe implementation ────────────────────────────────────────────────────
+        """Verify and parse an incoming webhook."""
 
 
 class StripeGateway(PaymentGateway):
     def __init__(self) -> None:
-        stripe.api_key = settings.STRIPE_SECRET_KEY
+        if stripe is None:
+            raise PaymentException(
+                "Stripe support is unavailable because the stripe package is not installed"
+            )
+        stripe.api_key = getattr(settings, "STRIPE_SECRET_KEY", None)
 
     async def charge(self, request: ChargeRequest) -> ChargeResult:
-        try:
-            amount_cents = int(request.amount * 100)
-            intent = stripe.PaymentIntent.create(
-                amount=amount_cents,
+        if not request.payment_method_token:
+            raise PaymentException("A Stripe payment method token is required")
+
+        def _create_intent():
+            return stripe.PaymentIntent.create(
+                amount=int(money(request.amount) * 100),
                 currency=request.currency.lower(),
                 payment_method=request.payment_method_token,
                 confirm=True,
@@ -112,169 +98,211 @@ class StripeGateway(PaymentGateway):
                     "order_id": str(request.order_id),
                     **request.metadata,
                 },
-                automatic_payment_methods={"enabled": True, "allow_redirects": "never"},
+                automatic_payment_methods={
+                    "enabled": True,
+                    "allow_redirects": "never",
+                },
             )
-            success = intent.status in ("succeeded", "requires_capture")
-            return ChargeResult(
-                success=success,
-                provider_payment_id=intent.id,
-                amount_charged=Decimal(intent.amount) / 100,
-                currency=intent.currency.upper(),
-                status=intent.status,
-                raw_response=dict(intent),
-            )
-        except stripe.CardError as exc:
-            raise PaymentException(
-                f"Card declined: {exc.user_message}",
-                details={"code": exc.code, "decline_code": exc.decline_code},
-            )
-        except stripe.StripeError as exc:
-            logger.error("Stripe error: %s", exc)
-            raise PaymentException(f"Payment processing failed: {exc.user_message}")
+
+        try:
+            intent = await asyncio.to_thread(_create_intent)
+        except Exception as exc:
+            logger.exception("Stripe charge failed")
+            message = getattr(exc, "user_message", None) or str(exc)
+            raise PaymentException(f"Stripe payment failed: {message}") from exc
+
+        status = str(intent.status)
+        succeeded = status in {"succeeded", "requires_capture"}
+        return ChargeResult(
+            success=succeeded,
+            provider_payment_id=str(intent.id),
+            amount_charged=Decimal(str(intent.amount)) / Decimal("100"),
+            currency=str(intent.currency).upper(),
+            payment_status=(
+                PaymentStatus.SUCCEEDED if succeeded else PaymentStatus.FAILED
+            ),
+            raw_response=dict(intent),
+            error_message=None if succeeded else f"Stripe returned status '{status}'",
+        )
 
     async def refund(self, request: RefundRequest) -> ChargeResult:
-        try:
-            params: dict = {
+        def _create_refund():
+            params: dict[str, Any] = {
                 "payment_intent": request.provider_payment_id,
                 "reason": request.reason,
             }
             if request.amount is not None:
-                params["amount"] = int(request.amount * 100)
+                params["amount"] = int(money(request.amount) * 100)
+            return stripe.Refund.create(**params)
 
-            refund = stripe.Refund.create(**params)
-            return ChargeResult(
-                success=refund.status == "succeeded",
-                provider_payment_id=refund.id,
-                amount_charged=Decimal(refund.amount) / 100,
-                currency=refund.currency.upper(),
-                status=refund.status,
-                raw_response=dict(refund),
-            )
-        except stripe.StripeError as exc:
-            raise PaymentException(f"Refund failed: {exc.user_message}")
-
-    async def verify_webhook(self, payload: bytes, signature: str) -> dict:
         try:
-            event = stripe.Webhook.construct_event(
-                payload, signature, settings.STRIPE_WEBHOOK_SECRET
-            )
-            return dict(event)
-        except stripe.SignatureVerificationError:
-            raise PaymentException("Invalid Stripe webhook signature")
+            refund = await asyncio.to_thread(_create_refund)
+        except Exception as exc:
+            logger.exception("Stripe refund failed")
+            message = getattr(exc, "user_message", None) or str(exc)
+            raise PaymentException(f"Stripe refund failed: {message}") from exc
 
-
-# ── PayPal implementation (stub – integrate paypalrestsdk or paypalhttp) ─────
-
-
-class PayPalGateway(PaymentGateway):
-    async def charge(self, request: ChargeRequest) -> ChargeResult:
-        # TODO: Implement PayPal Orders API v2
-        # 1. Create order via PayPal API
-        # 2. Capture the order after buyer approval
-        raise NotImplementedError("PayPal gateway not yet implemented")
-
-    async def refund(self, request: RefundRequest) -> ChargeResult:
-        raise NotImplementedError("PayPal refund not yet implemented")
-
-    async def verify_webhook(self, payload: bytes, signature: str) -> dict:
-        raise NotImplementedError("PayPal webhook verification not yet implemented")
-
-
-# ── ABA PayWay (Cambodia) ─────────────────────────────────────────────────────
-
-
-class ABAPayWayGateway(PaymentGateway):
-    """
-    ABA PayWay integration for Cambodian market.
-    Docs: https://www.payway.com.kh/developers
-
-    Supports: KHQR, cards, ABA Pay
-    """
-
-    ABA_API_URL = "https://checkout.payway.com.kh/api/payment-gateway/v1"
-
-    async def charge(self, request: ChargeRequest) -> ChargeResult:
-        # TODO: Implement ABA PayWay charge
-        # 1. Generate HMAC-SHA512 hash of transaction data
-        # 2. POST to ABA PayWay checkout API
-        # 3. Parse response and return ChargeResult
-        raise NotImplementedError("ABA PayWay gateway not yet implemented")
-
-    async def refund(self, request: RefundRequest) -> ChargeResult:
-        raise NotImplementedError("ABA PayWay refund not yet implemented")
-
-    async def verify_webhook(self, payload: bytes, signature: str) -> dict:
-        # Verify using HMAC-SHA512 with ABA_PAYWAY_API_KEY
-        raise NotImplementedError("ABA PayWay webhook verification not yet implemented")
-
-
-# ── Gateway registry ──────────────────────────────────────────────────────────
-
-GATEWAY_REGISTRY: dict[str, type[PaymentGateway]] = {
-    PaymentProvider.STRIPE: StripeGateway,
-    PaymentProvider.PAYPAL: PayPalGateway,
-    PaymentProvider.ABA_PAYWAY: ABAPayWayGateway,
-}
-
-
-def get_gateway(provider: str) -> PaymentGateway:
-    """Factory: returns the correct gateway instance for the given provider name."""
-    gateway_cls = GATEWAY_REGISTRY.get(provider)
-    if not gateway_cls:
-        raise PaymentException(
-            f"Unsupported payment provider: '{provider}'. "
-            f"Supported: {list(GATEWAY_REGISTRY.keys())}"
+        succeeded = str(refund.status) == "succeeded"
+        return ChargeResult(
+            success=succeeded,
+            provider_payment_id=str(refund.id),
+            amount_charged=Decimal(str(refund.amount)) / Decimal("100"),
+            currency=str(refund.currency).upper(),
+            payment_status=(
+                PaymentStatus.REFUNDED if succeeded else PaymentStatus.FAILED
+            ),
+            raw_response=dict(refund),
+            error_message=None if succeeded else "Stripe refund was not completed",
+            confirm_order=False,
         )
-    return gateway_cls()
+
+    async def verify_webhook(self, payload: bytes, signature: str) -> dict:
+        secret = getattr(settings, "STRIPE_WEBHOOK_SECRET", None)
+        try:
+            event = await asyncio.to_thread(
+                stripe.Webhook.construct_event,
+                payload,
+                signature,
+                secret,
+            )
+        except Exception as exc:
+            raise PaymentException("Invalid Stripe webhook signature") from exc
+        return dict(event)
 
 
-# ── Payment service ────────────────────────────────────────────────────────────
+class CashOnDeliveryGateway(PaymentGateway):
+    """Register an offline COD payment while confirming the order."""
+
+    async def charge(self, request: ChargeRequest) -> ChargeResult:
+        reference = f"cod_{request.order_id.hex}"
+        return ChargeResult(
+            success=True,
+            provider_payment_id=reference,
+            amount_charged=request.amount,
+            currency=request.currency.upper(),
+            payment_status=PaymentStatus.PENDING,
+            raw_response={"mode": "cash_on_delivery"},
+            confirm_order=True,
+        )
+
+    async def refund(self, request: RefundRequest) -> ChargeResult:
+        raise PaymentException("Cash-on-delivery payments cannot be refunded online")
+
+    async def verify_webhook(self, payload: bytes, signature: str) -> dict:
+        raise PaymentException("Cash on delivery does not support webhooks")
+
+
+class UnsupportedGateway(PaymentGateway):
+    def __init__(self, provider: PaymentProvider) -> None:
+        self._provider = provider
+
+    async def charge(self, request: ChargeRequest) -> ChargeResult:
+        raise PaymentException(
+            f"{self._provider.value} gateway is not implemented yet"
+        )
+
+    async def refund(self, request: RefundRequest) -> ChargeResult:
+        raise PaymentException(
+            f"{self._provider.value} refund support is not implemented yet"
+        )
+
+    async def verify_webhook(self, payload: bytes, signature: str) -> dict:
+        raise PaymentException(
+            f"{self._provider.value} webhook support is not implemented yet"
+        )
+
+
+def _normalize_provider(provider: str | PaymentProvider) -> PaymentProvider:
+    try:
+        return (
+            provider
+            if isinstance(provider, PaymentProvider)
+            else PaymentProvider(str(provider))
+        )
+    except ValueError as exc:
+        raise PaymentException(
+            f"Unsupported payment provider: '{provider}'"
+        ) from exc
+
+
+def get_gateway(provider: str | PaymentProvider) -> PaymentGateway:
+    normalized = _normalize_provider(provider)
+    if normalized == PaymentProvider.STRIPE:
+        return StripeGateway()
+    if normalized == PaymentProvider.COD:
+        return CashOnDeliveryGateway()
+    return UnsupportedGateway(normalized)
 
 
 class PaymentService:
-    """
-    Orchestrates the full payment lifecycle:
-      charge → persist → handle webhook → refund
-    """
+    """Create payment records, invoke gateways, confirm orders, and refund."""
 
     def __init__(self, db: AsyncSession) -> None:
         self._db = db
+        self._payments = PaymentRepository(db)
+        self._orders = OrderRepository(db)
 
     async def process_payment(
         self,
         order: Order,
-        provider: str,
+        provider: str | PaymentProvider,
         payment_method_token: str | None = None,
+        *,
+        customer_email: str | None = None,
     ) -> Payment:
-        """
-        Charge the customer and persist the payment record.
-        Raises PaymentException on failure.
-        """
-        gateway = get_gateway(provider)
+        if order.status not in {OrderStatus.PENDING, OrderStatus.CONFIRMED}:
+            raise PaymentException(
+                f"Order in '{order.status}' status cannot be paid"
+            )
 
-        charge_req = ChargeRequest(
+        normalized = _normalize_provider(provider)
+        existing = await self._payments.get_by_order_id(
+            order.id,
+            for_update=True,
+        )
+        if existing is not None and existing.status == PaymentStatus.SUCCEEDED:
+            raise PaymentException("This order has already been paid")
+
+        payment = existing or await self._payments.create(
             order_id=order.id,
+            provider=normalized,
             amount=order.total_amount,
             currency="USD",
-            description=f"Order {order.order_number}",
-            customer_email=order.user.email if hasattr(order, "user") else "",
-            payment_method_token=payment_method_token,
-            metadata={"order_number": order.order_number},
+            status=PaymentStatus.PENDING,
+            refunded_amount=Decimal("0.00"),
+            refresh=False,
+        )
+        if existing is not None:
+            payment = await self._payments.update(
+                payment,
+                provider=normalized,
+                amount=order.total_amount,
+                status=PaymentStatus.PROCESSING,
+                refresh=False,
+            )
+
+        gateway = get_gateway(normalized)
+        result = await gateway.charge(
+            ChargeRequest(
+                order_id=order.id,
+                amount=order.total_amount,
+                currency=payment.currency,
+                description=f"Order {order.order_number}",
+                customer_email=customer_email,
+                payment_method_token=payment_method_token,
+                metadata={"order_number": order.order_number},
+            )
         )
 
-        result = await gateway.charge(charge_req)
-
-        payment = Payment(
-            order_id=order.id,
-            provider=provider,
+        payment = await self._payments.update(
+            payment,
             provider_payment_id=result.provider_payment_id,
-            amount=result.amount_charged,
-            currency=result.currency,
-            status=PaymentStatus.SUCCEEDED if result.success else PaymentStatus.FAILED,
+            amount=money(result.amount_charged),
+            currency=result.currency.upper(),
+            status=result.payment_status,
             gateway_data=result.raw_response,
+            refresh=False,
         )
-        self._db.add(payment)
-        await self._db.flush()
 
         if not result.success:
             raise PaymentException(
@@ -282,18 +310,16 @@ class PaymentService:
                 details={"provider_payment_id": result.provider_payment_id},
             )
 
-        # Update order status
-        order.status = "confirmed"
-        self._db.add(order)
+        if result.confirm_order and order.status == OrderStatus.PENDING:
+            from app.services.order_service import OrderService
+
+            await OrderService(self._db).confirm_order(order.id)
 
         logger.info(
-            "Payment succeeded",
-            order_id=str(order.id),
-            provider=provider,
-            provider_payment_id=result.provider_payment_id,
-            amount=str(result.amount_charged),
+            "Payment processed for order %s using %s",
+            order.id,
+            normalized.value,
         )
-
         return payment
 
     async def refund_payment(
@@ -301,40 +327,72 @@ class PaymentService:
         payment: Payment,
         amount: Decimal | None = None,
     ) -> Payment:
-        """Issue a full or partial refund."""
-        gateway = get_gateway(payment.provider)
-
-        refund_req = RefundRequest(
-            provider_payment_id=payment.provider_payment_id,
-            amount=amount,
+        payment = (
+            await self._payments.get_by_order_id(
+                payment.order_id,
+                for_update=True,
+            )
+            or payment
         )
-        await gateway.refund(refund_req)
+        if payment.status not in {
+            PaymentStatus.SUCCEEDED,
+            PaymentStatus.PARTIALLY_REFUNDED,
+        }:
+            raise PaymentException(
+                f"Payment in '{payment.status}' status cannot be refunded"
+            )
+        if not payment.provider_payment_id:
+            raise PaymentException("Payment provider reference is missing")
 
-        refunded = amount or payment.amount
-        payment.refunded_amount += refunded
-        payment.status = (
+        remaining = payment.amount - payment.refunded_amount
+        refund_amount = remaining if amount is None else money(amount)
+        if refund_amount <= 0:
+            raise ValidationException("Refund amount must be greater than zero")
+        if refund_amount > remaining:
+            raise ValidationException("Refund amount exceeds the refundable balance")
+
+        result = await get_gateway(payment.provider).refund(
+            RefundRequest(
+                provider_payment_id=payment.provider_payment_id,
+                amount=refund_amount,
+            )
+        )
+        if not result.success:
+            raise PaymentException(result.error_message or "Refund failed")
+
+        new_refunded_amount = money(
+            payment.refunded_amount + refund_amount
+        )
+        new_status = (
             PaymentStatus.REFUNDED
-            if payment.refunded_amount >= payment.amount
+            if new_refunded_amount >= payment.amount
             else PaymentStatus.PARTIALLY_REFUNDED
         )
-        self._db.add(payment)
-        await self._db.flush()
+        payment = await self._payments.update(
+            payment,
+            refunded_amount=new_refunded_amount,
+            status=new_status,
+            refresh=False,
+        )
 
+        order = payment.order
+        if new_status == PaymentStatus.REFUNDED and order is not None:
+            await self._orders.update(
+                order,
+                status=OrderStatus.REFUNDED,
+                refresh=False,
+            )
         return payment
 
     async def handle_webhook(
-        self, provider: str, payload: bytes, signature: str
+        self,
+        provider: str | PaymentProvider,
+        payload: bytes,
+        signature: str,
     ) -> dict:
-        """
-        Validate and process a gateway webhook event.
-        Called from the payments webhook endpoint.
-        """
-        gateway = get_gateway(provider)
-        event = await gateway.verify_webhook(payload, signature)
-
-        # Dispatch Celery task for async processing (keeps webhook response fast)
-        from app.workers.tasks import process_payment_webhook
-
-        process_payment_webhook.delay(provider, event)
-
-        return {"received": True, "event_type": event.get("type")}
+        event = await get_gateway(provider).verify_webhook(payload, signature)
+        return {
+            "received": True,
+            "event_type": event.get("type"),
+            "event": event,
+        }

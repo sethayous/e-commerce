@@ -1,247 +1,299 @@
-"""
-Cart service — cart lifecycle, guest cart merging, coupon application.
-Coupon service — validate and calculate discount codes.
+"""Cart aggregate service.
+
+All cart lines are keyed by ``variant_id``. Product identity and inventory are
+resolved through the variant relationship.
 """
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
-from app.core.exceptions.http import NotFoundException, ValidationException
+from app.core.exceptions.http import (
+    InsufficientStockException,
+    NotFoundException,
+    ValidationException,
+)
 from app.models.cart.cart import Cart
 from app.models.cart.cart_item import CartItem
-from app.models.catalog import product_variant
-from app.models.catalog.product import Product
 from app.models.catalog.product_variant import ProductVariant
-from app.models.marketing.coupon import Coupon
+from app.repositories.cart_repository import CartRepository
+from app.repositories.product_variant_repository import ProductVariantRepository
 from app.schemas.cart import CartItemRequest
-
-# ══════════════════════════════════════════════════════════════════════════════
-# Cart Service
-# ══════════════════════════════════════════════════════════════════════════════
+from app.services.coupon_service import CouponService
+from app.services.inventory_service import InventoryService
+from app.services.product_variant_service import ProductVariantService
 
 
 class CartService:
+    """Create carts, merge guest carts, and validate variant-level stock."""
+
     def __init__(self, db: AsyncSession) -> None:
-        self._db = db
+        self._carts = CartRepository(db)
+        self._variants = ProductVariantRepository(db)
+        self._inventory = InventoryService(db)
+        self._coupons = CouponService(db)
 
     async def get_or_create_cart(self, user_id: UUID) -> Cart:
-        """Return the user's cart, creating one if it doesn't exist."""
-        result = await self._db.execute(
-            select(Cart)
-            .where(Cart.user_id == user_id)
-            .options(selectinload(Cart.items))
+        cart = await self._carts.get_by_user_id(user_id, with_items=True)
+        if cart is not None:
+            return cart
+        return await self._carts.create(user_id=user_id)
+
+    async def get_or_create_guest_cart(
+        self,
+        session_id: str,
+        *,
+        expires_in_days: int = 30,
+    ) -> Cart:
+        normalized = session_id.strip()
+        if not normalized:
+            raise ValidationException("session_id cannot be empty")
+        if len(normalized) > 255:
+            raise ValidationException("session_id cannot exceed 255 characters")
+        if not 1 <= expires_in_days <= 365:
+            raise ValidationException("expires_in_days must be between 1 and 365")
+
+        cart = await self._carts.get_by_session_id(normalized, with_items=True)
+        if cart is not None:
+            return cart
+        return await self._carts.create(
+            session_id=normalized,
+            expires_at=datetime.now(UTC) + timedelta(days=expires_in_days),
         )
-        cart = result.scalar_one_or_none()
-        if not cart:
-            cart = Cart(user_id=user_id)
-            self._db.add(cart)
-            await self._db.flush()
-            await self._db.refresh(cart)
-        return cart
 
     async def get_guest_cart(self, session_id: str) -> Cart | None:
-        result = await self._db.execute(
-            select(Cart)
-            .where(Cart.session_id == session_id)
-            .options(selectinload(Cart.items))
+        return await self._carts.get_by_session_id(
+            session_id,
+            with_items=True,
         )
-        return result.scalar_one_or_none()
+
+    async def get_cart(self, user_id: UUID) -> Cart:
+        return await self.get_or_create_cart(user_id)
 
     async def merge_guest_cart(self, user_id: UUID, session_id: str) -> Cart:
-        """
-        Merge a guest cart into the authenticated user's cart.
-        Called after login. Guest cart is deleted after merging.
-        """
-        guest_cart = await self.get_guest_cart(session_id)
-        if not guest_cart or not guest_cart.items:
-            return await self.get_or_create_cart(user_id)
+        normalized = session_id.strip()
+        if not normalized:
+            raise ValidationException("session_id cannot be empty")
+        guest_cart = await self._carts.get_by_session_id(
+            normalized,
+            with_items=True,
+            for_update=True,
+        )
+        user_cart = await self._carts.get_by_user_id(
+            user_id,
+            with_items=True,
+            for_update=True,
+        )
+        if user_cart is None:
+            user_cart = await self._carts.create(user_id=user_id)
 
-        user_cart = await self.get_or_create_cart(user_id)
+        if guest_cart is None or guest_cart.id == user_cart.id:
+            return user_cart
 
-        # Map existing user cart items by product
-        existing = {item.product_id: item for item in user_cart.items}
+        existing_by_variant = {item.variant_id: item for item in user_cart.items}
+        for guest_item in list(guest_cart.items):
+            variant = guest_item.variant
+            inventory = variant.inventory
+            available = (
+                self._inventory.available_quantity(inventory)
+                if inventory is not None
+                else 0
+            )
+            if available <= 0 or not variant.is_active or not variant.product.is_active:
+                continue
 
-        for guest_item in guest_cart.items:
-            if guest_item.product_id in existing:
-                # Merge quantities
-                existing[guest_item.product_id].quantity += guest_item.quantity
-                self._db.add(existing[guest_item.product_id])
+            target_quantity = min(100, guest_item.quantity)
+            existing = existing_by_variant.get(guest_item.variant_id)
+            if existing is not None:
+                target_quantity = min(
+                    100,
+                    existing.quantity + guest_item.quantity,
+                )
+                if target_quantity > available:
+                    target_quantity = available
+                existing.quantity = target_quantity
+                existing.unit_price = self._effective_price(variant)
+                await self._carts.add_item(existing)
             else:
+                target_quantity = min(target_quantity, available)
                 new_item = CartItem(
                     cart_id=user_cart.id,
-                    product_id=guest_item.product_id,
                     variant_id=guest_item.variant_id,
-                    quantity=guest_item.quantity,
-                    unit_price=guest_item.unit_price,
+                    quantity=target_quantity,
+                    unit_price=self._effective_price(variant),
                 )
-                self._db.add(new_item)
+                await self._carts.add_item(new_item)
+                existing_by_variant[guest_item.variant_id] = new_item
 
-        # Delete guest cart
-        await self._db.delete(guest_cart)
-        await self._db.flush()
-        await self._db.refresh(user_cart)
-        return user_cart
+        await self._carts.delete(guest_cart)
+        refreshed = await self._carts.get_with_items(user_cart.id)
+        return refreshed or user_cart
 
-    async def add_item(self, user_id: UUID, payload: CartItemRequest) -> CartItem:
-        cart = await self.get_or_create_cart(user_id)
-
-        # Validate product exists and is in stock
-        prod_result = await self._db.execute(
-            select(Product)
-            .where(Product.id == payload.product_id, Product.is_active)
-            .options(selectinload(ProductVariant.inventory))
+    async def add_item(
+        self,
+        user_id: UUID,
+        payload: CartItemRequest,
+    ) -> CartItem:
+        cart = await self._carts.get_by_user_id(
+            user_id,
+            with_items=True,
+            for_update=True,
         )
-        product = prod_result.scalar_one_or_none()
-        if not product:
-            raise NotFoundException("Product", payload.product_id)
+        if cart is None:
+            cart = await self._carts.create(user_id=user_id)
 
-        inventory = product_variant.inventory
-        available = inventory.quantity_available if inventory else 0
-        if available < payload.quantity:
-            from app.core.exceptions.http import InsufficientStockException
+        variant = await self._get_sellable_variant(payload.variant_id)
+        available = self._available(variant)
+        existing = await self._carts.get_item(
+            cart.id,
+            payload.variant_id,
+            for_update=True,
+        )
+        target_quantity = payload.quantity + (existing.quantity if existing else 0)
+        if target_quantity > 100:
+            raise ValidationException("Cart item quantity cannot exceed 100")
+        if available < target_quantity:
+            raise InsufficientStockException(variant.product.name, max(available, 0))
 
-            raise InsufficientStockException(product.name, available)
+        unit_price = self._effective_price(variant)
+        if existing is not None:
+            existing.quantity = target_quantity
+            existing.unit_price = unit_price
+            return await self._carts.add_item(existing)
 
-        # Upsert: if product already in cart, increment quantity
-        item_result = await self._db.execute(
-            select(CartItem).where(
-                CartItem.cart_id == cart.id,
-                CartItem.product_id == payload.product_id,
-                CartItem.variant_id == payload.variant_id,
+        return await self._carts.add_item(
+            CartItem(
+                cart_id=cart.id,
+                variant_id=variant.id,
+                quantity=payload.quantity,
+                unit_price=unit_price,
             )
         )
-        existing_item = item_result.scalar_one_or_none()
-
-        unit_price = product.sale_price or product.base_price
-
-        if existing_item:
-            existing_item.quantity = min(existing_item.quantity + payload.quantity, 99)
-            existing_item.unit_price = unit_price  # refresh price
-            self._db.add(existing_item)
-            await self._db.flush()
-            return existing_item
-
-        item = CartItem(
-            cart_id=cart.id,
-            product_id=payload.product_id,
-            variant_id=payload.variant_id,
-            quantity=payload.quantity,
-            unit_price=unit_price,
-        )
-        self._db.add(item)
-        await self._db.flush()
-        return item
 
     async def remove_item(self, user_id: UUID, item_id: UUID) -> None:
-        result = await self._db.execute(
-            select(CartItem)
-            .join(Cart)
-            .where(CartItem.id == item_id, Cart.user_id == user_id)
+        cart = await self._carts.get_by_user_id(
+            user_id,
+            with_items=True,
+            for_update=True,
         )
-        item = result.scalar_one_or_none()
-        if not item:
+        if cart is None:
             raise NotFoundException("Cart item", item_id)
-        await self._db.delete(item)
-        await self._db.flush()
+
+        item = next((entry for entry in cart.items if entry.id == item_id), None)
+        if item is None:
+            raise NotFoundException("Cart item", item_id)
+        await self._carts.remove_item(item)
 
     async def update_item_quantity(
-        self, user_id: UUID, item_id: UUID, quantity: int
+        self,
+        user_id: UUID,
+        item_id: UUID,
+        quantity: int,
     ) -> CartItem:
-        result = await self._db.execute(
-            select(CartItem)
-            .join(Cart)
-            .where(CartItem.id == item_id, Cart.user_id == user_id)
+        cart = await self._carts.get_by_user_id(
+            user_id,
+            with_items=True,
+            for_update=True,
         )
-        item = result.scalar_one_or_none()
-        if not item:
+        if cart is None:
+            raise NotFoundException("Cart item", item_id)
+
+        item = next((entry for entry in cart.items if entry.id == item_id), None)
+        if item is None:
             raise NotFoundException("Cart item", item_id)
         if quantity <= 0:
-            await self._db.delete(item)
-            await self._db.flush()
+            await self._carts.remove_item(item)
             return item
-        item.quantity = min(quantity, 99)
-        self._db.add(item)
-        await self._db.flush()
-        return item
+        if quantity > 100:
+            raise ValidationException("Cart item quantity cannot exceed 100")
+
+        variant = await self._get_sellable_variant(item.variant_id)
+        available = self._available(variant)
+        if available < quantity:
+            raise InsufficientStockException(variant.product.name, max(available, 0))
+
+        item.quantity = quantity
+        item.unit_price = self._effective_price(variant)
+        return await self._carts.add_item(item)
 
     async def apply_coupon(self, user_id: UUID, code: str) -> Cart:
-        cart = await self.get_or_create_cart(user_id)
-        # Validate coupon exists (full validation happens at checkout)
-        coupon_svc = CouponService(self._db)
-        await coupon_svc.get_valid_coupon(code)
-        cart.coupon_code = code.upper()
-        self._db.add(cart)
-        await self._db.flush()
-        return cart
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-# Coupon Service
-# ══════════════════════════════════════════════════════════════════════════════
-
-
-class CouponService:
-    def __init__(self, db: AsyncSession) -> None:
-        self._db = db
-
-    async def get_valid_coupon(self, code: str) -> Coupon:
-        """Fetch and validate a coupon by code."""
-        result = await self._db.execute(
-            select(Coupon).where(Coupon.code == code.upper(), Coupon.is_active)
+        cart = await self._carts.get_by_user_id(
+            user_id,
+            with_items=True,
+            for_update=True,
         )
-        coupon = result.scalar_one_or_none()
+        if cart is None:
+            cart = await self._carts.create(user_id=user_id)
 
-        if not coupon:
-            raise ValidationException(f"Coupon code '{code}' is invalid or expired")
-
-        if coupon.expires_at and coupon.expires_at < datetime.now(UTC):
-            raise ValidationException(f"Coupon code '{code}' has expired")
-
-        if coupon.max_uses is not None and coupon.current_uses >= coupon.max_uses:
-            raise ValidationException(
-                f"Coupon code '{code}' has reached its usage limit"
-            )
-
-        return coupon
-
-    async def calculate_discount(self, code: str, subtotal: Decimal) -> Decimal:
-        """
-        Validate coupon and calculate the discount amount.
-        Returns Decimal("0.00") if coupon is invalid (silent fail for checkout flow).
-        """
-        try:
-            coupon = await self.get_valid_coupon(code)
-        except ValidationException:
-            return Decimal("0.00")
-
-        if subtotal < coupon.minimum_order_amount:
-            raise ValidationException(
-                f"Order minimum for this coupon is ${coupon.minimum_order_amount:.2f}. "
-                f"Your subtotal is ${subtotal:.2f}."
-            )
-
-        if coupon.discount_type == "percentage":
-            discount = (subtotal * coupon.discount_value / 100).quantize(
-                Decimal("0.01")
-            )
-        else:  # fixed
-            discount = min(coupon.discount_value, subtotal)
-
-        return discount
-
-    async def increment_usage(self, code: str) -> None:
-        """Increment usage count after successful checkout. Called by OrderService."""
-        from sqlalchemy import update
-
-        await self._db.execute(
-            update(Coupon)
-            .where(Coupon.code == code.upper())
-            .values(current_uses=Coupon.current_uses + 1)
+        subtotal = sum(
+            (item.unit_price * item.quantity for item in cart.items),
+            start=Decimal("0.00"),
         )
+        coupon = await self._coupons.get_valid_coupon(
+            code,
+            subtotal=subtotal,
+        )
+        return await self._carts.update(
+            cart,
+            coupon_id=coupon.id,
+            refresh=False,
+        )
+
+    async def remove_coupon(self, user_id: UUID) -> Cart:
+        cart = await self._carts.get_by_user_id(
+            user_id,
+            with_items=True,
+            for_update=True,
+        )
+        if cart is None:
+            raise NotFoundException("Cart", user_id)
+        return await self._carts.update(
+            cart,
+            coupon_id=None,
+            refresh=False,
+        )
+
+    async def clear(self, user_id: UUID) -> Cart:
+        cart = await self._carts.get_by_user_id(
+            user_id,
+            with_items=True,
+            for_update=True,
+        )
+        if cart is None:
+            return await self.get_or_create_cart(user_id)
+        await self._carts.clear_items(cart.id)
+        await self._carts.update(
+            cart,
+            coupon_id=None,
+            refresh=False,
+        )
+        refreshed = await self._carts.get_with_items(cart.id)
+        return refreshed or cart
+
+    async def _get_sellable_variant(self, variant_id: UUID) -> ProductVariant:
+        variant = await self._variants.get_with_inventory(variant_id)
+        if (
+            variant is None
+            or not variant.is_active
+            or not variant.product.is_active
+        ):
+            raise NotFoundException("ProductVariant", variant_id)
+        if variant.inventory is None:
+            raise InsufficientStockException(variant.product.name, 0)
+        return variant
+
+    def _available(self, variant: ProductVariant) -> int:
+        if variant.inventory is None:
+            return 0
+        return self._inventory.available_quantity(variant.inventory)
+
+    @staticmethod
+    def _effective_price(variant: ProductVariant) -> Decimal:
+        return ProductVariantService.effective_price(variant)
+
+
+__all__ = ["CartService", "CouponService"]
