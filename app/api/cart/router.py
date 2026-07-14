@@ -44,10 +44,15 @@ async def update_item(
 
 @router.delete("/items/{item_id}", response_model=CartResponse)
 async def remove_item(
-    item_id: UUID, current_user: CurrentUser, db: AsyncSession = Depends(get_db)
+    item_id: UUID,
+    current_user: CurrentUser,
+    db: AsyncSession = Depends(get_db),
 ):
     service = CartService(db)
-    await service.remove_item(current_user.id, item_id)
+    await service.remove_item(
+        current_user.id,
+        item_id,
+    )
     return await service.get_cart(current_user.id)
 
 

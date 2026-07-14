@@ -3,11 +3,15 @@
 import { create } from "zustand";
 import { api } from "@/src/lib/api";
 import type { CartResponse } from "@/src/types/api";
+import { ApiError } from "@/src/lib/api/client";
 
+let cartFetchSequence = 0;
 interface CartState {
   cart: CartResponse | null;
   isLoading: boolean;
   isOpen: boolean;
+  removingItemIds: Set<string>;
+
   fetchCart: () => Promise<void>;
   addItem: (variantId: string, quantity?: number) => Promise<void>;
   updateItem: (itemId: string, quantity: number) => Promise<void>;
@@ -24,14 +28,23 @@ export const useCartStore = create<CartState>()((set, get) => ({
   cart: null,
   isLoading: false,
   isOpen: false,
+  removingItemIds: new Set(),
 
   fetchCart: async () => {
+    const sequence = ++cartFetchSequence;
+
     set({ isLoading: true });
+
     try {
       const cart = await api.cart.get();
-      set({ cart });
+
+      if (sequence === cartFetchSequence) {
+        set({ cart });
+      }
     } finally {
-      set({ isLoading: false });
+      if (sequence === cartFetchSequence) {
+        set({ isLoading: false });
+      }
     }
   },
 
@@ -51,24 +64,52 @@ export const useCartStore = create<CartState>()((set, get) => ({
   },
 
   removeItem: async (itemId) => {
-    const previous = get().cart;
-    if (previous) {
-      set({
-        cart: {
-          ...previous,
-          items: previous.items.filter((item) => item.id !== itemId),
-        },
-      });
+    const { cart: previous, removingItemIds } = get();
+
+    if (!previous) {
+      return;
     }
+
+    if (removingItemIds.has(itemId)) {
+      return;
+    }
+
+    if (!previous.items.some((item) => item.id === itemId)) {
+      return;
+    }
+
+    set({
+      removingItemIds: new Set([...removingItemIds, itemId]),
+      cart: {
+        ...previous,
+        items: previous.items.filter((item) => item.id !== itemId),
+      },
+    });
+
     try {
       const cart = await api.cart.removeItem(itemId);
       set({ cart });
+
       void api.analytics
         .track("remove_from_cart", undefined, { cart_item_id: itemId }, true)
         .catch(() => undefined);
     } catch (error) {
+      if (error instanceof ApiError && error.statusCode === 404) {
+        const cart = await api.cart.get().catch(() => null);
+
+        if (cart) {
+          set({ cart });
+        }
+
+        return;
+      }
+
       set({ cart: previous });
       throw error;
+    } finally {
+      const nextRemovingIds = new Set(get().removingItemIds);
+      nextRemovingIds.delete(itemId);
+      set({ removingItemIds: nextRemovingIds });
     }
   },
 

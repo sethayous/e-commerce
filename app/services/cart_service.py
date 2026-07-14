@@ -174,19 +174,26 @@ class CartService:
             )
         )
 
-    async def remove_item(self, user_id: UUID, item_id: UUID) -> None:
+    async def remove_item(
+        self,
+        user_id: UUID,
+        item_id: UUID,
+    ) -> bool:
         cart = await self._carts.get_by_user_id(
             user_id,
             with_items=True,
             for_update=True,
         )
         if cart is None:
-            raise NotFoundException("Cart item", item_id)
-
-        item = next((entry for entry in cart.items if entry.id == item_id), None)
+            return False
+        item = next(
+            (entry for entry in cart.items if entry.id == item_id),
+            None,
+        )
         if item is None:
-            raise NotFoundException("Cart item", item_id)
+            return False
         await self._carts.remove_item(item)
+        return True
 
     async def update_item_quantity(
         self,

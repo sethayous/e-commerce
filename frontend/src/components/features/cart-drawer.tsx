@@ -13,6 +13,7 @@ export function CartDrawer() {
     removeItem,
     updateItem,
     fetchCart,
+    removingItemIds,
   } = useCartStore();
 
   useEffect(() => {
@@ -36,7 +37,9 @@ export function CartDrawer() {
         <div className="flex items-center justify-between border-b border-gray-100 p-4 dark:border-gray-800">
           <div className="flex items-center gap-2">
             <ShoppingBag className="h-5 w-5 text-brand-500" />
-            <h2 className="font-semibold text-gray-900 dark:text-white">Your Cart</h2>
+            <h2 className="font-semibold text-gray-900 dark:text-white">
+              Your Cart
+            </h2>
             {items.length > 0 && (
               <span className="rounded-full bg-brand-100 px-2 py-0.5 text-xs font-bold text-brand-700 dark:bg-brand-900 dark:text-brand-300">
                 {items.reduce((total, item) => total + item.quantity, 0)}
@@ -57,7 +60,9 @@ export function CartDrawer() {
           {items.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center gap-4 text-center">
               <ShoppingBag className="h-16 w-16 text-gray-200 dark:text-gray-700" />
-              <p className="font-medium text-gray-500 dark:text-gray-400">Your cart is empty</p>
+              <p className="font-medium text-gray-500 dark:text-gray-400">
+                Your cart is empty
+              </p>
               <Link
                 href="/products"
                 onClick={closeCart}
@@ -88,17 +93,23 @@ export function CartDrawer() {
                         type="button"
                         aria-label="Decrease quantity"
                         disabled={item.quantity <= 1}
-                        onClick={() => void updateItem(item.id, item.quantity - 1)}
+                        onClick={() =>
+                          void updateItem(item.id, item.quantity - 1)
+                        }
                         className="rounded border border-gray-200 p-1 disabled:opacity-30 dark:border-gray-700"
                       >
                         <Minus className="h-3 w-3" />
                       </button>
-                      <span className="min-w-5 text-center text-xs font-semibold">{item.quantity}</span>
+                      <span className="min-w-5 text-center text-xs font-semibold">
+                        {item.quantity}
+                      </span>
                       <button
                         type="button"
                         aria-label="Increase quantity"
                         disabled={item.quantity >= 100}
-                        onClick={() => void updateItem(item.id, item.quantity + 1)}
+                        onClick={() =>
+                          void updateItem(item.id, item.quantity + 1)
+                        }
                         className="rounded border border-gray-200 p-1 disabled:opacity-30 dark:border-gray-700"
                       >
                         <Plus className="h-3 w-3" />
@@ -108,8 +119,11 @@ export function CartDrawer() {
                   <button
                     type="button"
                     aria-label="Remove item"
-                    onClick={() => void removeItem(item.id)}
-                    className="self-start p-1.5 text-gray-400 transition-colors hover:text-red-500"
+                    disabled={removingItemIds.has(item.id)}
+                    onClick={() => {
+                      void removeItem(item.id).catch(() => undefined);
+                    }}
+                    className="self-start p-1.5 text-gray-400 transition-colors hover:text-red-500 disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>
@@ -127,7 +141,9 @@ export function CartDrawer() {
                 ${subtotal.toFixed(2)}
               </span>
             </div>
-            <p className="text-xs text-gray-400">Shipping and taxes are calculated by the backend at checkout.</p>
+            <p className="text-xs text-gray-400">
+              Shipping and taxes are calculated by the backend at checkout.
+            </p>
             <Link
               href="/checkout"
               onClick={closeCart}
