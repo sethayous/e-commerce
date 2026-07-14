@@ -5,22 +5,44 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1
 
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      curl libpq5 \
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        curl \
+        libpq5 \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system app \
-    && useradd --system --gid app --home-dir /app app
+    && useradd \
+        --system \
+        --gid app \
+        --home-dir /app \
+        app
 
 COPY requirements/base.txt /tmp/requirements.txt
+
 RUN python -m pip install --upgrade pip \
     && python -m pip install -r /tmp/requirements.txt
 
+# Copy the entrypoint separately and normalize Windows line endings.
+COPY --chown=app:app docker/docker-entrypoint.sh \
+    /usr/local/bin/docker-entrypoint.sh
+
+RUN sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh \
+    && chmod 0755 /usr/local/bin/docker-entrypoint.sh
+
 COPY --chown=app:app . /app
-RUN chmod +x /app/docker/docker-entrypoint.sh \
-    && mkdir -p /app/data/ml /app/app/static/products \
-    && chown -R app:app /app/data /app/app/static
+
+RUN mkdir -p \
+        /app/data/ml \
+        /app/app/static/products \
+    && chown -R app:app \
+        /app/data \
+        /app/app/static
 
 USER app
+
 EXPOSE 8000
-ENTRYPOINT ["/app/docker/docker-entrypoint.sh"]
-CMD ["gunicorn", "app.main:app", "-k", "uvicorn.workers.UvicornWorker", "-w", "2", "-b", "0.0.0.0:8000", "--access-logfile", "-"]
+
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
+
+CMD ["gunicorn","app.main:app","-k","uvicorn.workers.UvicornWorker","-w","2","-b","0.0.0.0:8000","--access-logfile","-"]

@@ -20,11 +20,14 @@ RUN apk add --no-cache libc6-compat
 FROM base AS deps
 
 COPY package*.json ./
-RUN if [ -f package-lock.json ]; then \
-      npm ci --legacy-peer-deps; \
-    else \
-      npm install --legacy-peer-deps; \
-    fi
+RUN npm config set registry https://registry.npmjs.org/ \
+    && npm config delete proxy \
+    && npm config delete https-proxy \
+    && if [ -f package-lock.json ]; then \
+         npm ci --legacy-peer-deps; \
+       else \
+         npm install --legacy-peer-deps; \
+       fi
 
 
 # ═══════════════════════════════════════
