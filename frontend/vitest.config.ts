@@ -34,7 +34,7 @@ export default defineConfig({
   resolve: {
     alias: {
       // Mirror the TypeScript path alias so "@/..." imports resolve in tests
-      "@": path.resolve(__dirname, "./src"),
+      "@": path.resolve(__dirname, "."),
     },
   },
 });

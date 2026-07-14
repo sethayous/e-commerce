@@ -1,348 +1,254 @@
 "use client";
-import { useEffect, useState, useCallback } from "react";
-import { useRouter } from "next/navigation";
+
+import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { ArrowLeft, PackagePlus } from "lucide-react";
 import toast from "react-hot-toast";
-import { useAuthStore } from "@/src/store/auth-store";
-import { ArrowLeft, Plus } from "lucide-react";
+import { api } from "@/src/lib/api-client";
+import { useRoleGuard } from "@/src/hooks/use-role-guard";
+import type { Category } from "@/src/types/api";
+
+const ALLOWED_ROLES = ["vendor", "admin", "super_admin"];
+
+interface ProductFormState {
+  name: string;
+  category_id: string;
+  sku: string;
+  description: string;
+  short_description: string;
+  base_price: string;
+  sale_price: string;
+  weight_kg: string;
+  is_featured: boolean;
+  variant_name: string;
+  variant_sku: string;
+  price_modifier: string;
+  initial_quantity: string;
+  reorder_point: string;
+  reorder_quantity: string;
+  warehouse_location: string;
+}
+
+const INITIAL_FORM: ProductFormState = {
+  name: "",
+  category_id: "",
+  sku: "",
+  description: "",
+  short_description: "",
+  base_price: "",
+  sale_price: "",
+  weight_kg: "",
+  is_featured: false,
+  variant_name: "Default",
+  variant_sku: "",
+  price_modifier: "0.00",
+  initial_quantity: "0",
+  reorder_point: "10",
+  reorder_quantity: "50",
+  warehouse_location: "",
+};
 
 export default function NewProductPage() {
   const router = useRouter();
-  const user = useAuthStore((s) => s.user);
-  const isAuth = useAuthStore((s) => s.user !== null);
-
-  const [categories, setCategories] = useState<any[]>([]);
-  const [saving, setSaving] = useState(false);
+  const { isAuthorized } = useRoleGuard(ALLOWED_ROLES);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [form, setForm] = useState<ProductFormState>(INITIAL_FORM);
   const [imageFile, setImageFile] = useState<File | null>(null);
-  const [imagePreview, setImagePreview] = useState<string | null>(null);
-  const [productId, setProductId] = useState<string | null>(null);
-  const [form, setForm] = useState({
-    name: "",
-    description: "",
-    short_description: "",
-    base_price: "",
-    sale_price: "",
-    sku: "",
-    category_id: "",
-    is_featured: false,
-  });
-
-  const BASE =
-    process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1";
-  const hdr = useCallback(
-    () => ({
-      Authorization: `Bearer ${localStorage.getItem("access_token") ?? ""}`,
-      "Content-Type": "application/json",
-    }),
-    [],
-  );
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (!isAuth) {
-      router.push("/auth/login");
-      return;
-    }
-    if (user && !["vendor", "admin", "super_admin"].includes(user.role)) {
-      router.push("/");
-      return;
-    }
-    // Load categories for dropdown
-    fetch(`${BASE}/categories`, { headers: hdr() })
-      .then((r) => r.json())
-      .then(setCategories)
-      .catch(() => {});
-  }, [isAuth, user]);
+    if (!isAuthorized) return;
+    api.categories
+      .list()
+      .then((items) => setCategories(items.filter((item) => item.is_active)))
+      .catch((error: Error) => toast.error(error.message));
+  }, [isAuthorized]);
 
-  function update(field: string, value: any) {
-    setForm((prev) => ({ ...prev, [field]: value }));
+  function update<K extends keyof ProductFormState>(
+    key: K,
+    value: ProductFormState[K],
+  ) {
+    setForm((current) => ({ ...current, [key]: value }));
   }
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!form.category_id) {
-      toast.error("Please select a category");
-      return;
-    }
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
     setSaving(true);
+
     try {
-      const body = {
+      const basePrice = Number(form.base_price);
+      const salePrice = form.sale_price ? Number(form.sale_price) : null;
+      if (salePrice !== null && salePrice >= basePrice) {
+        throw new Error("Sale price must be lower than the base price");
+      }
+
+      const product = await api.products.create({
         category_id: form.category_id,
-        name: form.name,
-        description: form.description || null,
-        short_description: form.short_description || null,
+        name: form.name.trim(),
+        sku: form.sku.trim(),
+        description: form.description.trim() || null,
+        short_description: form.short_description.trim() || null,
         base_price: form.base_price,
         sale_price: form.sale_price || null,
-        sku: form.sku,
+        weight_kg: form.weight_kg || null,
         is_featured: form.is_featured,
-      };
-      const r = await fetch(`${BASE}/products`, {
-        method: "POST",
-        headers: hdr(),
-        body: JSON.stringify(body),
       });
-      if (!r.ok) {
-        const e = await r.json();
-        throw new Error(e.error?.message ?? "Failed to create product");
-      }
-      const data = await r.json();
-      const newProductId = data.id ?? data.product_id;
-      // Upload image if provided
-      if (imageFile && newProductId) {
-        const formData = new FormData();
-        formData.append("file", imageFile);
-        formData.append("is_primary", "true");
-        await fetch(`${BASE}/products/${newProductId}/images/upload`, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${localStorage.getItem("access_token") ?? ""}`,
-          },
-          body: formData,
+
+      await api.products.createVariant(product.id, {
+        name: form.variant_name.trim(),
+        sku: (form.variant_sku || `${form.sku}-DEFAULT`).trim(),
+        price_modifier: form.price_modifier || "0.00",
+        initial_quantity: Number(form.initial_quantity),
+        reorder_point: Number(form.reorder_point),
+        reorder_quantity: Number(form.reorder_quantity),
+        warehouse_location: form.warehouse_location.trim() || null,
+        is_active: true,
+      });
+
+      if (imageFile) {
+        await api.products.uploadImage(product.id, imageFile, {
+          altText: product.name,
+          isPrimary: true,
         });
       }
-      toast.success("Product created successfully!");
+
+      toast.success("Product, default variant, and inventory created");
       router.push("/vendor?tab=products");
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Creation failed");
     } finally {
       setSaving(false);
     }
   }
 
-  const cls =
-    "w-full px-3 py-2.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-orange-500";
+  if (!isAuthorized) return null;
+
+  const inputClass =
+    "w-full rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-orange-500 dark:border-gray-700 dark:bg-gray-800 dark:text-white";
 
   return (
-    <div className="max-w-2xl mx-auto px-4 py-8">
+    <div className="mx-auto max-w-3xl px-4 py-8">
+      <Link
+        href="/vendor?tab=products"
+        className="mb-4 inline-flex items-center gap-1.5 text-sm text-gray-500 hover:text-orange-600"
+      >
+        <ArrowLeft className="h-4 w-4" /> Back to products
+      </Link>
       <div className="mb-6">
-        <Link
-          href="/vendor?tab=products"
-          className="inline-flex items-center gap-1.5 text-sm text-gray-500 hover:text-orange-600 mb-4"
-        >
-          <ArrowLeft className="w-4 h-4" /> Back to Products
-        </Link>
         <h1 className="text-2xl font-bold text-gray-900 dark:text-white">
-          Add New Product
+          Add Product
         </h1>
-        <p className="text-sm text-gray-500 mt-0.5">
-          Fill in the details to list your product
+        <p className="mt-1 text-sm text-gray-500">
+          Every product needs at least one purchasable variant and inventory record.
         </p>
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-5">
-        {/* Basic Info */}
-        <div className="bg-white dark:bg-gray-900 rounded-xl border border-gray-100 dark:border-gray-800 p-6 space-y-4">
-          <h2 className="font-semibold text-gray-900 dark:text-white text-sm uppercase tracking-wide">
-            Basic Info
-          </h2>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-              Product Name *
-            </label>
-            <input
-              value={form.name}
-              onChange={(e) => update("name", e.target.value)}
-              required
-              placeholder="e.g. Premium Wireless Headphones"
-              className={cls}
-            />
+        <Section title="Product information">
+          <Field label="Product name" required>
+            <input required minLength={3} value={form.name} onChange={(event) => update("name", event.target.value)} className={inputClass} />
+          </Field>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Category" required>
+              <select required value={form.category_id} onChange={(event) => update("category_id", event.target.value)} className={inputClass}>
+                <option value="">Select a category</option>
+                {categories.map((category) => (
+                  <option key={category.id} value={category.id}>{category.name}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Product SKU" required>
+              <input required minLength={3} value={form.sku} onChange={(event) => update("sku", event.target.value)} className={inputClass} />
+            </Field>
           </div>
-          <div>
-            <label
-              htmlFor="category"
-              className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-            >
-              Category *
-            </label>
-            <select
-              id="category"
-              value={form.category_id}
-              onChange={(e) => update("category_id", e.target.value)}
-              required
-              className={cls}
-            >
-              <option value="">Select a category…</option>
-              {categories.map((c: any) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-              SKU *
-            </label>
-            <input
-              value={form.sku}
-              onChange={(e) => update("sku", e.target.value)}
-              required
-              placeholder="e.g. WH-1000XM5-BLK"
-              className={cls}
-            />
-            <p className="text-xs text-gray-400 mt-1">
-              Unique product identifier / stock code
-            </p>
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-              Short Description
-            </label>
-            <input
-              value={form.short_description}
-              onChange={(e) => update("short_description", e.target.value)}
-              placeholder="One-line summary shown in product cards"
-              className={cls}
-            />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-              Full Description
-            </label>
-            <textarea
-              value={form.description}
-              onChange={(e) => update("description", e.target.value)}
-              rows={4}
-              placeholder="Detailed product description, features, specifications…"
-              className={cls + " resize-none"}
-            />
-          </div>
-        </div>
+          <Field label="Short description">
+            <input maxLength={500} value={form.short_description} onChange={(event) => update("short_description", event.target.value)} className={inputClass} />
+          </Field>
+          <Field label="Description">
+            <textarea rows={5} value={form.description} onChange={(event) => update("description", event.target.value)} className={inputClass} />
+          </Field>
+        </Section>
 
-        {/* Pricing */}
-        <div className="bg-white dark:bg-gray-900 rounded-xl border border-gray-100 dark:border-gray-800 p-6 space-y-4">
-          <h2 className="font-semibold text-gray-900 dark:text-white text-sm uppercase tracking-wide">
-            Pricing
-          </h2>
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                Base Price ($) *
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0.01"
-                required
-                value={form.base_price}
-                onChange={(e) => update("base_price", e.target.value)}
-                placeholder="0.00"
-                className={cls}
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                Sale Price ($){" "}
-                <span className="text-gray-400 font-normal">optional</span>
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0.01"
-                value={form.sale_price}
-                onChange={(e) => update("sale_price", e.target.value)}
-                placeholder="Leave blank for no sale"
-                className={cls}
-              />
-            </div>
+        <Section title="Pricing">
+          <div className="grid gap-4 sm:grid-cols-3">
+            <Field label="Base price" required>
+              <input required type="number" min="0.01" step="0.01" value={form.base_price} onChange={(event) => update("base_price", event.target.value)} className={inputClass} />
+            </Field>
+            <Field label="Sale price">
+              <input type="number" min="0.01" step="0.01" value={form.sale_price} onChange={(event) => update("sale_price", event.target.value)} className={inputClass} />
+            </Field>
+            <Field label="Weight (kg)">
+              <input type="number" min="0.001" step="0.001" value={form.weight_kg} onChange={(event) => update("weight_kg", event.target.value)} className={inputClass} />
+            </Field>
           </div>
-          <p className="text-xs text-gray-400">
-            Products with a sale price will show the discount badge
-            automatically.
-          </p>
-        </div>
-
-        {/* Product Image */}
-        <div className="bg-white dark:bg-gray-900 rounded-xl border border-gray-100 dark:border-gray-800 p-6">
-          <h2 className="font-semibold text-gray-900 dark:text-white text-sm uppercase tracking-wide mb-4">
-            Product Image
-          </h2>
-          <div className="space-y-3">
-            {imagePreview && (
-              <div className="relative w-32 h-32 rounded-xl overflow-hidden border border-gray-200 dark:border-gray-700">
-                <img
-                  src={imagePreview}
-                  alt="Preview"
-                  className="w-full h-full object-cover"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setImageFile(null);
-                    setImagePreview(null);
-                  }}
-                  className="absolute top-1 right-1 w-6 h-6 rounded-full bg-red-500 text-white text-xs flex items-center justify-center hover:bg-red-600"
-                >
-                  ✕
-                </button>
-              </div>
-            )}
-            <input
-              aria-label="Product Picture"
-              type="file"
-              accept="image/*"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) {
-                  setImageFile(file);
-                  const reader = new FileReader();
-                  reader.onload = (ev) =>
-                    setImagePreview(ev.target?.result as string);
-                  reader.readAsDataURL(file);
-                }
-              }}
-              className="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-orange-50 file:text-orange-600 hover:file:bg-orange-100"
-            />
-            <p className="text-xs text-gray-400">
-              JPG, PNG, WEBP up to 5 MB. Image will be set as primary.
-            </p>
-          </div>
-        </div>
-
-        {/* Visibility */}
-        <div className="bg-white dark:bg-gray-900 rounded-xl border border-gray-100 dark:border-gray-800 p-6">
-          <h2 className="font-semibold text-gray-900 dark:text-white text-sm uppercase tracking-wide mb-3">
-            Visibility
-          </h2>
-          <label className="flex items-center justify-between cursor-pointer py-2">
-            <div>
-              <p className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                Featured Product
-              </p>
-              <p className="text-xs text-gray-400">
-                Display in the featured section on the homepage
-              </p>
-            </div>
-            <input
-              type="checkbox"
-              checked={form.is_featured}
-              onChange={(e) => update("is_featured", e.target.checked)}
-              className="w-4 h-4 rounded border-gray-300 text-orange-500 focus:ring-orange-400"
-            />
+          <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+            <input type="checkbox" checked={form.is_featured} onChange={(event) => update("is_featured", event.target.checked)} />
+            Feature this product
           </label>
-          <p className="text-xs text-gray-500 mt-3 p-3 bg-gray-50 dark:bg-gray-800 rounded-lg">
-            ✓ Product will be <strong>active and visible</strong> immediately
-            after creation.
-          </p>
-        </div>
+        </Section>
 
-        {/* Actions */}
-        <div className="flex gap-3">
-          <Link
-            href="/vendor?tab=products"
-            className="flex-1 text-center py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800"
-          >
-            Cancel
-          </Link>
-          <button
-            type="submit"
-            disabled={saving}
-            className="flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 disabled:opacity-60 text-white text-sm font-semibold transition-colors"
-          >
-            <Plus className="w-4 h-4" />
-            {saving ? "Creating…" : "Create Product"}
-          </button>
-        </div>
+        <Section title="Default variant and inventory">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Variant name" required>
+              <input required value={form.variant_name} onChange={(event) => update("variant_name", event.target.value)} className={inputClass} />
+            </Field>
+            <Field label="Variant SKU">
+              <input value={form.variant_sku} onChange={(event) => update("variant_sku", event.target.value)} placeholder={`${form.sku || "SKU"}-DEFAULT`} className={inputClass} />
+            </Field>
+            <Field label="Price modifier">
+              <input type="number" step="0.01" value={form.price_modifier} onChange={(event) => update("price_modifier", event.target.value)} className={inputClass} />
+            </Field>
+            <Field label="Initial quantity">
+              <input type="number" min="0" value={form.initial_quantity} onChange={(event) => update("initial_quantity", event.target.value)} className={inputClass} />
+            </Field>
+            <Field label="Reorder point">
+              <input type="number" min="0" value={form.reorder_point} onChange={(event) => update("reorder_point", event.target.value)} className={inputClass} />
+            </Field>
+            <Field label="Reorder quantity">
+              <input type="number" min="0" value={form.reorder_quantity} onChange={(event) => update("reorder_quantity", event.target.value)} className={inputClass} />
+            </Field>
+          </div>
+          <Field label="Warehouse location">
+            <input maxLength={100} value={form.warehouse_location} onChange={(event) => update("warehouse_location", event.target.value)} className={inputClass} />
+          </Field>
+        </Section>
+
+        <Section title="Primary image">
+          <input
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            onChange={(event) => setImageFile(event.target.files?.[0] ?? null)}
+            className="block w-full text-sm text-gray-500 file:mr-4 file:rounded-lg file:border-0 file:bg-orange-50 file:px-4 file:py-2 file:font-semibold file:text-orange-600"
+          />
+          {imageFile && <p className="text-xs text-gray-500">Selected: {imageFile.name}</p>}
+        </Section>
+
+        <button disabled={saving} className="flex w-full items-center justify-center gap-2 rounded-xl bg-orange-500 px-6 py-3 font-semibold text-white hover:bg-orange-600 disabled:opacity-50">
+          <PackagePlus className="h-5 w-5" />
+          {saving ? "Creating…" : "Create product"}
+        </button>
       </form>
     </div>
+  );
+}
+
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section className="space-y-4 rounded-xl border border-gray-100 bg-white p-6 dark:border-gray-800 dark:bg-gray-900">
+      <h2 className="text-sm font-semibold uppercase tracking-wide text-gray-900 dark:text-white">{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+function Field({ label, required = false, children }: { label: string; required?: boolean; children: React.ReactNode }) {
+  return (
+    <label className="block">
+      <span className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
+        {label}{required ? " *" : ""}
+      </span>
+      {children}
+    </label>
   );
 }

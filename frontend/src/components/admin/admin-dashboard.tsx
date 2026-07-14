@@ -18,6 +18,7 @@ import { OverviewTab } from "./overview-tab";
 import { VendorsTab } from "./vendors-tab";
 import { CreateVendorTab } from "./create-vendor-tab";
 import { StoreReportsTab } from "./store-reports-tab";
+import { RecommendationStatusCard } from "./recommendation-status-card";
 
 export function AdminDashboard() {
   const { user, isAuthorized } = useAdminGuard();
@@ -59,10 +60,13 @@ export function AdminDashboard() {
       />
 
       {tab === "overview" && (
-        <OverviewTab
-          stores={stores}
-          onCreateVendorClick={() => changeTab("create-vendor")}
-        />
+        <div className="space-y-6">
+          <RecommendationStatusCard enabled={isAuthorized} />
+          <OverviewTab
+            stores={stores}
+            onCreateVendorClick={() => changeTab("create-vendor")}
+          />
+        </div>
       )}
 
       {tab === "vendors" && (

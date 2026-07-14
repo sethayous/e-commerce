@@ -6,11 +6,13 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint",
+    "lint": "eslint .",
     "type-check": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "generate:api": "node scripts/generate-api-types.mjs",
+    "check": "npm run type-check && npm run lint && npm run test && npm run build"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.4.0",
@@ -27,7 +29,6 @@
     "react-is": "^19.2.7",
     "recharts": "^3.9.2",
     "tailwind-merge": "^3.6.0",
-    "undici": "^8.7.0",
     "zod": "^4.4.3",
     "zustand": "^5.0.0"
   },
@@ -46,6 +47,7 @@
     "happy-dom": "^20.10.6",
     "jsdom": "^29.1.1",
     "msw": "^2.15.0",
+    "openapi-typescript": "^7.13.0",
     "postcss": "^8.5.16",
     "tailwindcss": "^4.3.2",
     "typescript": "5.9.3",

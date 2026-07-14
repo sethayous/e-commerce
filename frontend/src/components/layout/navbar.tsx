@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   ShoppingCart,
   User,
@@ -20,8 +21,10 @@ import {
   useIsAuthenticated,
 } from "@/src/store/auth-store";
 import { useCartStore } from "@/src/store/cart-store";
+import { api } from "@/src/lib/api-client";
 
 export function Navbar() {
+  const router = useRouter();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -34,6 +37,7 @@ export function Navbar() {
     (s) => s.cart?.items.reduce((a, i) => a + i.quantity, 0) ?? 0,
   );
   const openCart = useCartStore((s) => s.openCart);
+  const fetchCart = useCartStore((s) => s.fetchCart);
 
   const isVendor = user?.role === "vendor";
   const isAdmin = user?.role === "admin" || user?.role === "super_admin";
@@ -44,11 +48,21 @@ export function Navbar() {
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
-  function handleSearch(e: React.FormEvent) {
-    e.preventDefault();
-    if (searchQuery.trim()) {
-      window.location.href = `/products?q=${encodeURIComponent(searchQuery.trim())}`;
+  useEffect(() => {
+    if (isAuthenticated && !isAdmin && !isVendor) {
+      void fetchCart().catch(() => undefined);
     }
+  }, [fetchCart, isAdmin, isAuthenticated, isVendor]);
+
+  function handleSearch(event: React.FormEvent) {
+    event.preventDefault();
+    const query = searchQuery.trim();
+    if (!query) return;
+    void api.analytics
+      .track("search", undefined, { query }, isAuthenticated)
+      .catch(() => undefined);
+    setIsMenuOpen(false);
+    router.push(`/products?q=${encodeURIComponent(query)}`);
   }
 
   // Role-based navigation links
@@ -90,6 +104,7 @@ export function Navbar() {
       : [
           { href: "/dashboard", label: "My Orders", icon: Package },
           { href: "/dashboard/profile", label: "Profile", icon: User },
+          { href: "/dashboard/addresses", label: "Addresses", icon: Package },
         ];
 
   return (

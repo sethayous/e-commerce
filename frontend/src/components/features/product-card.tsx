@@ -3,10 +3,12 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { ShoppingCart, Star, Heart } from "lucide-react";
 import toast from "react-hot-toast";
 import { useCartStore } from "@/src/store/cart-store";
 import { useIsAuthenticated } from "@/src/store/auth-store";
+import { api, resolveMediaUrl } from "@/src/lib/api";
 import type { ProductListItem } from "@/src/types/api";
 
 interface ProductCardProps {
@@ -19,6 +21,7 @@ export function ProductCard({ product, priority = false }: ProductCardProps) {
   const [isWishlisted, setIsWishlisted] = useState(false);
   const addItem = useCartStore((s) => s.addItem);
   const isAuthenticated = useIsAuthenticated();
+  const router = useRouter();
 
   const price = parseFloat(product.sale_price ?? product.base_price);
   const basePrice = parseFloat(product.base_price);
@@ -34,7 +37,30 @@ export function ProductCard({ product, priority = false }: ProductCardProps) {
     }
     setIsAdding(true);
     try {
-      await addItem(product.id);
+      const detail = await api.products.getBySlug(product.slug);
+      const availableVariants = detail.variants.filter((variant) => {
+        if (!variant.is_active) return false;
+        const inventory = variant.inventory;
+        return (
+          (inventory?.quantity_on_hand ?? 0) -
+            (inventory?.quantity_reserved ?? 0) >
+          0
+        );
+      });
+      if (availableVariants.length !== 1) {
+        router.push(`/products/${product.slug}`);
+        toast("Choose an option on the product page");
+        return;
+      }
+      await addItem(availableVariants[0].id, 1);
+      void api.analytics
+        .track(
+          "add_to_cart",
+          product.id,
+          { variant_id: availableVariants[0].id, quantity: 1 },
+          true,
+        )
+        .catch(() => undefined);
       toast.success(`${product.name} added to cart`);
     } catch {
       toast.error("Could not add item. Try again.");
@@ -49,20 +75,31 @@ export function ProductCard({ product, priority = false }: ProductCardProps) {
       toast.error("Please sign in to save items to your wishlist");
       return;
     }
-    setIsWishlisted(!isWishlisted);
-    toast.success(isWishlisted ? "Removed from wishlist" : "Added to wishlist");
+    const next = !isWishlisted;
+    setIsWishlisted(next);
+    if (next) {
+      void api.analytics
+        .track("wishlist", product.id, undefined, true)
+        .catch(() => undefined);
+    }
+    toast.success(next ? "Added to wishlist" : "Removed from wishlist");
   }
 
   return (
     <Link
       href={`/products/${product.slug}`}
+      onClick={() => {
+        void api.analytics
+          .track("click", product.id, { source: "product_card" }, isAuthenticated)
+          .catch(() => undefined);
+      }}
       className="group relative flex flex-col rounded-xl overflow-hidden bg-white dark:bg-gray-900 border border-gray-100 dark:border-gray-800 hover:shadow-lg hover:-translate-y-0.5 transition-all duration-200"
     >
       {/* Image */}
       <div className="relative aspect-square overflow-hidden bg-gray-50 dark:bg-gray-800">
         {product.primary_image ? (
           <Image
-            src={product.primary_image ?? "/placeholder-product.png"}
+            src={resolveMediaUrl(product.primary_image)}
             alt={product.name}
             fill
             unoptimized
@@ -71,11 +108,6 @@ export function ProductCard({ product, priority = false }: ProductCardProps) {
             priority={priority}
           />
         ) : (
-          // <img
-          //   src={product.primary_image}
-          //   alt={product.name}
-          //   className="w-full h-full object-cover"
-          // />
           <div className="absolute inset-0 flex items-center justify-center text-gray-300 dark:text-gray-700">
             <span className="text-5xl">🛍️</span>
           </div>

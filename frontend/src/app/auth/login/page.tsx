@@ -30,8 +30,8 @@ export default function LoginPage() {
       await login(data);
       toast.success("Welcome back!");
       router.push("/");
-    } catch (e: any) {
-      toast.error(e.message ?? "Login failed");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Login failed");
     }
   }
 

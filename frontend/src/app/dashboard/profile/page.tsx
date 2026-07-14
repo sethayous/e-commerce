@@ -6,16 +6,15 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import toast from "react-hot-toast";
+import { api } from "@/src/lib/api-client";
 import {
   useAuthStore,
   useUser,
   useIsAuthenticated,
 } from "@/src/store/auth-store";
-import { api } from "@/src/lib/api-client";
 import {
   User,
   Mail,
-  Phone,
   Lock,
   Shield,
   CheckCircle,
@@ -33,7 +32,11 @@ export default function ProfilePage() {
   const router = useRouter();
   const isAuthenticated = useIsAuthenticated();
   const user = useUser();
+  const updateProfile = useAuthStore((state) => state.updateProfile);
   const [saving, setSaving] = useState(false);
+  const [changingPassword, setChangingPassword] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
 
   const {
     register,
@@ -54,17 +57,43 @@ export default function ProfilePage() {
       return;
     }
     if (user) reset({ full_name: user.full_name, phone: user.phone ?? "" });
-  }, [isAuthenticated, user]);
+  }, [isAuthenticated, reset, router, user]);
 
   async function onSubmit(data: ProfileForm) {
     setSaving(true);
     try {
-      await api.auth.me(); // trigger a fetch to keep session alive
+      await updateProfile({
+        full_name: data.full_name,
+        phone: data.phone || null,
+      });
+      reset(data);
       toast.success("Profile updated successfully");
-    } catch (e: any) {
-      toast.error(e.message ?? "Failed to update profile");
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Failed to update profile",
+      );
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handlePasswordChange(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setChangingPassword(true);
+    try {
+      await api.users.changePassword({
+        current_password: currentPassword,
+        new_password: newPassword,
+      });
+      setCurrentPassword("");
+      setNewPassword("");
+      toast.success("Password changed successfully");
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Failed to change password",
+      );
+    } finally {
+      setChangingPassword(false);
     }
   }
 
@@ -139,6 +168,31 @@ export default function ProfilePage() {
               className="bg-brand-500 hover:bg-brand-600 disabled:opacity-50 text-white font-semibold px-6 py-2.5 rounded-xl transition-colors text-sm"
             >
               {saving ? "Saving…" : "Save Changes"}
+            </button>
+          </div>
+        </form>
+      </div>
+
+
+      <div className="bg-white dark:bg-gray-900 rounded-xl border border-gray-100 dark:border-gray-800 p-6">
+        <h2 className="font-semibold text-gray-900 dark:text-white mb-5 flex items-center gap-2">
+          <Lock className="w-4 h-4 text-brand-500" />
+          Change Password
+        </h2>
+        <form onSubmit={handlePasswordChange} className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+              Current password
+              <input type="password" required value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" className="mt-1 w-full rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 dark:border-gray-700 dark:bg-gray-800" />
+            </label>
+            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
+              New password
+              <input type="password" required minLength={8} maxLength={128} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} autoComplete="new-password" className="mt-1 w-full rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 dark:border-gray-700 dark:bg-gray-800" />
+            </label>
+          </div>
+          <div className="flex justify-end">
+            <button disabled={changingPassword} className="rounded-xl bg-gray-900 px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50 dark:bg-white dark:text-gray-900">
+              {changingPassword ? "Changing…" : "Change password"}
             </button>
           </div>
         </form>

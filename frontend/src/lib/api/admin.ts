@@ -1,49 +1,49 @@
-import { apiFetch } from "./client";
 import type {
   PlatformStats,
-  StoreReport,
   StoreDetail,
-  VendorListResponse,
+  StoreReport,
   Vendor,
+  VendorListResponse,
 } from "@/src/types/admin";
 import type { VendorForm } from "@/src/lib/validations/vendor";
+import { apiFetch, buildQuery, jsonBody } from "./client";
 
-/** GET platform-wide KPI numbers for the dashboard header. */
-export function getAdminDashboard() {
-  return apiFetch<PlatformStats>("/admin/dashboard");
-}
-
-/** GET per-vendor revenue summaries for the last `days` days. */
-export function getStoreReports(days = 30) {
-  return apiFetch<StoreReport[]>(`/admin/reports/stores?days=${days}`);
-}
-
-/** GET drill-down detail (daily revenue + top products) for one vendor's store. */
-export function getStoreDetail(vendorId: string, days = 30) {
-  return apiFetch<StoreDetail>(
-    `/admin/reports/stores/${vendorId}?days=${days}`,
-  );
-}
-
-/** GET the vendor accounts list. */
-export function getVendors(pageSize = 100) {
-  return apiFetch<VendorListResponse>(`/admin/vendors?page_size=${pageSize}`);
-}
-
-/** POST a new vendor account. */
-export function createVendor(data: VendorForm) {
-  return apiFetch<Vendor>("/admin/vendors", {
-    method: "POST",
-    body: JSON.stringify(data),
-  });
-}
-
-/** PATCH a vendor's active/inactive status. */
-export function updateVendorStatus(id: string, isActive: boolean) {
-  return apiFetch<Vendor>(
-    `/admin/vendors/${id}/status?is_active=${!isActive}`,
-    {
+export const adminApi = {
+  platform: () => apiFetch<PlatformStats>("/admin/platform"),
+  storeReports: (days = 30) =>
+    apiFetch<StoreReport[]>(
+      `/admin/reports/stores${buildQuery({ days })}`,
+    ),
+  storeDetail: (vendorId: string, days = 30) =>
+    apiFetch<StoreDetail>(
+      `/admin/reports/stores/${vendorId}${buildQuery({ days })}`,
+    ),
+  vendors: (
+    params: {
+      page?: number;
+      page_size?: number;
+      active_only?: boolean;
+      search?: string;
+    } = {},
+  ) =>
+    apiFetch<VendorListResponse>(`/admin/vendors${buildQuery(params)}`),
+  createVendor: (data: VendorForm) =>
+    apiFetch<Vendor>("/admin/vendors", {
+      method: "POST",
+      body: jsonBody(data),
+    }),
+  updateVendorStatus: (vendorId: string, isActive: boolean) =>
+    apiFetch<Vendor>(`/admin/vendors/${vendorId}/status`, {
       method: "PATCH",
-    },
-  );
-}
+      body: jsonBody({ is_active: isActive }),
+    }),
+};
+
+// Backward-compatible named exports used by existing hooks.
+export const getAdminDashboard = adminApi.platform;
+export const getStoreReports = adminApi.storeReports;
+export const getStoreDetail = adminApi.storeDetail;
+export const getVendors = (pageSize = 100) =>
+  adminApi.vendors({ page_size: pageSize });
+export const createVendor = adminApi.createVendor;
+export const updateVendorStatus = adminApi.updateVendorStatus;

@@ -5,17 +5,18 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { api } from "@/src/lib/api-client";
 import { useIsAuthenticated } from "@/src/store/auth-store";
-import type { OrderResponse } from "@/src/types/api";
+import type { OrderResponse, Payment, Shipment } from "@/src/types/api";
 import {
   Package,
   Truck,
   CheckCircle,
-  XCircle,
   Clock,
   ChevronLeft,
   MapPin,
-  CreditCard,
   AlertTriangle,
+  WalletCards,
+  ExternalLink,
+  CalendarDays,
 } from "lucide-react";
 
 // ── Status timeline ───────────────────────────────────────────────────────────
@@ -52,6 +53,8 @@ export default function OrderDetailPage() {
   const justPlaced = searchParams.get("success") === "true";
 
   const [order, setOrder] = useState<OrderResponse | null>(null);
+  const [payment, setPayment] = useState<Payment | null>(null);
+  const [shipment, setShipment] = useState<Shipment | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
@@ -61,12 +64,21 @@ export default function OrderDetailPage() {
       router.push("/auth/login");
       return;
     }
-    api.orders
-      .get(orderId)
-      .then(setOrder)
-      .catch((e) => setError(e.message ?? "Order not found"))
+    Promise.all([
+      api.orders.get(orderId),
+      api.payments.forOrder(orderId).catch(() => null),
+      api.shipments.forOrder(orderId).catch(() => null),
+    ])
+      .then(([orderResponse, paymentResponse, shipmentResponse]) => {
+        setOrder(orderResponse);
+        setPayment(paymentResponse);
+        setShipment(shipmentResponse);
+      })
+      .catch((error: unknown) =>
+        setError(error instanceof Error ? error.message : "Order not found"),
+      )
       .finally(() => setLoading(false));
-  }, [orderId, isAuthenticated]);
+  }, [isAuthenticated, orderId, router]);
 
   async function handleCancel() {
     if (!confirm("Are you sure you want to cancel this order?")) return;
@@ -74,8 +86,8 @@ export default function OrderDetailPage() {
     try {
       const updated = await api.orders.cancel(orderId);
       setOrder(updated);
-    } catch (e: any) {
-      alert(e.message ?? "Could not cancel order");
+    } catch (error) {
+      alert(error instanceof Error ? error.message : "Could not cancel order");
     } finally {
       setCancelling(false);
     }
@@ -117,7 +129,7 @@ export default function OrderDetailPage() {
               Order placed successfully!
             </p>
             <p className="text-sm text-green-700 dark:text-green-400 mt-0.5">
-              You'll receive a confirmation email shortly. Thank you for
+              You&apos;ll receive a confirmation email shortly. Thank you for
               shopping with us!
             </p>
           </div>
@@ -290,6 +302,77 @@ export default function OrderDetailPage() {
             </div>
           </div>
 
+
+          {/* Payment */}
+          {payment && (
+            <div className="bg-white dark:bg-gray-900 rounded-xl border border-gray-100 dark:border-gray-800 p-5">
+              <h2 className="font-semibold text-gray-900 dark:text-white mb-3 flex items-center gap-2">
+                <WalletCards className="w-4 h-4 text-brand-500" />
+                Payment
+              </h2>
+              <dl className="space-y-2 text-sm">
+                <DetailRow label="Provider" value={payment.provider.replaceAll("_", " ")} />
+                <DetailRow label="Status" value={payment.status.replaceAll("_", " ")} />
+                <DetailRow
+                  label="Amount"
+                  value={`${payment.currency} ${parseFloat(payment.amount).toFixed(2)}`}
+                />
+                {parseFloat(payment.refunded_amount) > 0 && (
+                  <DetailRow
+                    label="Refunded"
+                    value={`${payment.currency} ${parseFloat(payment.refunded_amount).toFixed(2)}`}
+                  />
+                )}
+                {payment.provider_payment_id && (
+                  <DetailRow
+                    label="Reference"
+                    value={payment.provider_payment_id}
+                  />
+                )}
+              </dl>
+            </div>
+          )}
+
+          {/* Shipment */}
+          {shipment && (
+            <div className="bg-white dark:bg-gray-900 rounded-xl border border-gray-100 dark:border-gray-800 p-5">
+              <h2 className="font-semibold text-gray-900 dark:text-white mb-3 flex items-center gap-2">
+                <Truck className="w-4 h-4 text-brand-500" />
+                Shipment
+              </h2>
+              <dl className="space-y-2 text-sm">
+                <DetailRow label="Carrier" value={shipment.carrier} />
+                {shipment.tracking_number && (
+                  <DetailRow label="Tracking" value={shipment.tracking_number} />
+                )}
+                {shipment.estimated_delivery && (
+                  <DetailRow
+                    label="Estimated delivery"
+                    value={new Date(shipment.estimated_delivery).toLocaleDateString()}
+                    icon={<CalendarDays className="h-3.5 w-3.5" />}
+                  />
+                )}
+                {shipment.delivered_at && (
+                  <DetailRow
+                    label="Delivered"
+                    value={new Date(shipment.delivered_at).toLocaleDateString()}
+                  />
+                )}
+              </dl>
+              {shipment.tracking_url && (
+                <a
+                  href={shipment.tracking_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-4 inline-flex items-center gap-1.5 text-sm font-medium text-brand-600 hover:text-brand-700"
+                >
+                  Track shipment
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              )}
+            </div>
+          )}
+
           {/* Shipping address */}
           <div className="bg-white dark:bg-gray-900 rounded-xl border border-gray-100 dark:border-gray-800 p-5">
             <h2 className="font-semibold text-gray-900 dark:text-white mb-3 flex items-center gap-2">
@@ -346,6 +429,26 @@ export default function OrderDetailPage() {
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+function DetailRow({
+  label,
+  value,
+  icon,
+}: {
+  label: string;
+  value: string;
+  icon?: React.ReactNode;
+}) {
+  return (
+    <div className="flex items-start justify-between gap-3">
+      <dt className="text-gray-500 dark:text-gray-400">{label}</dt>
+      <dd className="flex min-w-0 items-center gap-1.5 text-right font-medium capitalize text-gray-900 dark:text-white">
+        {icon}
+        <span className="break-all">{value}</span>
+      </dd>
     </div>
   );
 }

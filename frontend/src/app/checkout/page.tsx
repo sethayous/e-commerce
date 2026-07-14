@@ -1,13 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import toast from "react-hot-toast";
 import { Check, ChevronRight, CreditCard, MapPin, Package } from "lucide-react";
 import { useCartStore } from "@/src/store/cart-store";
+import { useHasHydrated, useIsAuthenticated } from "@/src/store/auth-store";
 import { api } from "@/src/lib/api-client";
 
 // ── Validation schema ─────────────────────────────────────────────────────────
@@ -28,7 +30,7 @@ const checkoutSchema = z.object({
     .or(z.literal("")),
   coupon_code: z.string().optional(),
   notes: z.string().optional(),
-  payment_provider: z.enum(["stripe", "paypal", "aba_payway", "cod"]),
+  payment_provider: z.literal("cod"),
 });
 
 type CheckoutForm = z.infer<typeof checkoutSchema>;
@@ -43,90 +45,129 @@ const STEPS = [
 export default function CheckoutPage() {
   const [currentStep, setCurrentStep] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [orderId, setOrderId] = useState<string | null>(null);
 
   const cart = useCartStore((s) => s.cart);
-  const clearCart = useCartStore((s) => s.clearCart);
+  const fetchCart = useCartStore((s) => s.fetchCart);
+  const isAuthenticated = useIsAuthenticated();
+  const hasHydrated = useHasHydrated();
+  const clearCartState = useCartStore((s) => s.clearCartState);
   const router = useRouter();
 
   const {
     register,
     handleSubmit,
-    getValues,
     watch,
+    reset,
     formState: { errors },
   } = useForm<CheckoutForm>({
     resolver: zodResolver(checkoutSchema),
-    defaultValues: { payment_provider: "stripe", country: "US" },
+    defaultValues: { payment_provider: "cod", country: "KH" },
   });
 
-  const paymentProvider = watch("payment_provider");
 
-  const subtotal =
-    cart?.items.reduce(
-      (acc, i) => acc + parseFloat(i.unit_price) * i.quantity,
-      0,
-    ) ?? 0;
-  const shipping = subtotal >= 50 ? 0 : 5.99;
-  const tax = subtotal * 0.08;
-  const total = subtotal + shipping + tax;
+  useEffect(() => {
+    if (!hasHydrated) return;
+    if (!isAuthenticated) {
+      router.replace("/auth/login?next=/checkout");
+      return;
+    }
+
+    void fetchCart().catch(() => undefined);
+    void api.users
+      .addresses()
+      .then((addresses) => {
+        const address = addresses.find((item) => item.is_default);
+        if (!address) return;
+        reset({
+          full_name: address.full_name,
+          phone: address.phone,
+          address_line1: address.address_line1,
+          address_line2: address.address_line2 ?? "",
+          city: address.city,
+          state: address.state,
+          country: address.country,
+          postal_code: address.postal_code,
+          coupon_code: "",
+          notes: "",
+          payment_provider: "cod",
+        });
+      })
+      .catch(() => undefined);
+  }, [fetchCart, hasHydrated, isAuthenticated, reset, router]);
+
+  const subtotal = Number(cart?.subtotal ?? 0);
+  const selectedCountry = watch("country");
+  const shipping = cart?.items.length
+    ? selectedCountry === "US"
+      ? 5.99
+      : 15
+    : 0;
+  const taxRates: Record<string, number> = { US: 0.08, KH: 0.1, GB: 0.2 };
+  const estimatedTax = subtotal * (taxRates[selectedCountry] ?? 0);
+  const estimatedTotal = subtotal + shipping + estimatedTax;
 
   async function onSubmit(data: CheckoutForm) {
     setIsSubmitting(true);
     try {
-      // Use direct fetch with localStorage token to avoid api-client hydration race condition
-      const BASE_URL =
-        process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1";
-      const token = localStorage.getItem("access_token") ?? "";
-      if (!token) {
-        toast.error("Please sign in to complete your order");
-        router.push("/auth/login");
-        return;
-      }
+      const shippingAddress = {
+        full_name: data.full_name,
+        address_line1: data.address_line1,
+        city: data.city,
+        country: data.country,
+        postal_code: data.postal_code,
+        ...(data.address_line2 ? { address_line2: data.address_line2 } : {}),
+        ...(data.state ? { state: data.state } : {}),
+        ...(data.phone ? { phone: data.phone } : {}),
+      };
 
-      const payload = {
-        shipping_address: {
-          full_name: data.full_name,
-          address_line1: data.address_line1,
-          address_line2: data.address_line2,
-          city: data.city,
-          state: data.state,
-          country: data.country,
-          postal_code: data.postal_code,
-          phone: data.phone,
-        },
+      const order = await api.orders.checkout({
+        shipping_address: shippingAddress,
         coupon_code: data.coupon_code || undefined,
         notes: data.notes || undefined,
         payment_provider: data.payment_provider,
-      };
-
-      const res = await fetch(`${BASE_URL}/orders/checkout`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(payload),
       });
 
-      if (!res.ok) {
-        const errBody = await res.json().catch(() => ({}));
-        throw new Error(
-          errBody.error?.message ?? `Order failed (${res.status})`,
-        );
+      try {
+        await api.payments.process({
+          order_id: order.id,
+          provider: data.payment_provider,
+        });
+      } catch (paymentError) {
+        await api.orders.cancel(order.id).catch(() => undefined);
+        throw paymentError;
       }
 
-      const order = await res.json();
-      setOrderId(order.id);
-      await clearCart();
+      await Promise.allSettled(
+        order.items.map((item) =>
+          api.analytics.track(
+            "purchase",
+            item.product_id,
+            {
+              order_id: order.id,
+              variant_id: item.variant_id,
+              quantity: item.quantity,
+              total_price: item.total_price,
+            },
+            true,
+          ),
+        ),
+      );
+
+      clearCartState();
       toast.success("Order placed successfully!");
       router.push(`/dashboard/orders/${order.id}?success=true`);
-    } catch (err: any) {
-      toast.error(err.message ?? "Checkout failed. Please try again.");
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Checkout failed. Please try again.";
+      toast.error(message);
     } finally {
       setIsSubmitting(false);
     }
   }
+
+  if (!hasHydrated || !isAuthenticated) return null;
 
   if (!cart || cart.items.length === 0) {
     return (
@@ -138,12 +179,12 @@ export default function CheckoutPage() {
         <p className="text-gray-500 mb-6">
           Add some items before checking out.
         </p>
-        <a
+        <Link
           href="/products"
           className="inline-flex items-center gap-2 bg-brand-500 text-white font-semibold px-6 py-3 rounded-xl hover:bg-brand-600 transition-colors"
         >
           Shop Now
-        </a>
+        </Link>
       </div>
     );
   }
@@ -375,8 +416,8 @@ export default function CheckoutPage() {
                 <div className="border-t border-gray-100 dark:border-gray-800 pt-3 space-y-1">
                   {[
                     ["Subtotal", subtotal],
-                    ["Shipping", shipping],
-                    ["Tax (8%)", tax],
+                    ["Estimated shipping", shipping],
+                    ["Estimated tax", estimatedTax],
                   ].map(([label, val]) => (
                     <div
                       key={String(label)}
@@ -387,8 +428,8 @@ export default function CheckoutPage() {
                     </div>
                   ))}
                   <div className="flex justify-between text-base font-bold text-gray-900 dark:text-white pt-1">
-                    <span>Total</span>
-                    <span>${total.toFixed(2)}</span>
+                    <span>Estimated total</span>
+                    <span>${estimatedTotal.toFixed(2)}</span>
                   </div>
                 </div>
                 <button
@@ -396,13 +437,12 @@ export default function CheckoutPage() {
                   disabled={isSubmitting}
                   className="w-full flex items-center justify-center gap-2 bg-green-600 hover:bg-green-700 disabled:bg-green-400 text-white font-bold py-4 px-6 rounded-xl transition-colors text-base"
                 >
-                  {isSubmitting
-                    ? "Processing…"
-                    : `Place Order — $${total.toFixed(2)}`}
+                  {isSubmitting ? "Processing…" : "Place Order"}
                 </button>
                 <p className="text-xs text-center text-gray-400">
-                  By placing your order, you agree to our Terms of Service and
-                  Privacy Policy.
+                  The backend validates coupons and calculates the final tax,
+                  shipping, and total before creating the order. By placing your
+                  order, you agree to our Terms of Service and Privacy Policy.
                 </p>
               </div>
             )}
@@ -428,25 +468,24 @@ export default function CheckoutPage() {
                 ))}
                 <div className="border-t border-gray-200 dark:border-gray-700 pt-3 space-y-1">
                   <div className="flex justify-between text-gray-500 dark:text-gray-400">
-                    <span>Shipping</span>
-                    <span>
-                      {shipping === 0 ? "Free" : `$${shipping.toFixed(2)}`}
-                    </span>
+                    <span>Estimated shipping</span>
+                    <span>${shipping.toFixed(2)}</span>
                   </div>
                   <div className="flex justify-between text-gray-500 dark:text-gray-400">
-                    <span>Tax</span>
-                    <span>${tax.toFixed(2)}</span>
+                    <span>Estimated tax</span>
+                    <span>${estimatedTax.toFixed(2)}</span>
                   </div>
                   <div className="flex justify-between font-bold text-gray-900 dark:text-white text-base pt-1">
-                    <span>Total</span>
-                    <span>${total.toFixed(2)}</span>
+                    <span>Estimated total</span>
+                    <span>${estimatedTotal.toFixed(2)}</span>
                   </div>
                 </div>
               </div>
             </div>
             <div className="text-xs text-gray-400 dark:text-gray-500 text-center space-y-1">
               <p>🔒 SSL encrypted checkout</p>
-              <p>💳 Stripe · PayPal · ABA PayWay · KHQR</p>
+              <p>💵 Cash on Delivery is currently available</p>
+              <p>Final totals are calculated securely by the backend.</p>
             </div>
           </div>
         </div>
@@ -459,9 +498,6 @@ const inputCls =
   "w-full px-4 py-2.5 text-sm rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent transition-all placeholder:text-gray-400";
 
 const PAYMENT_METHODS = [
-  { id: "stripe", label: "Credit Card", icon: "💳" },
-  { id: "paypal", label: "PayPal", icon: "🅿️" },
-  { id: "aba_payway", label: "ABA Pay", icon: "🏦" },
   { id: "cod", label: "Cash on Delivery", icon: "💵" },
 ];
 

@@ -59,8 +59,8 @@ export default function RegisterPage() {
       await authRegister(data);
       toast.success("Account created! Welcome to PhsarKhmer.");
       router.push("/");
-    } catch (e: any) {
-      toast.error(e.message ?? "Registration failed");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Registration failed");
     }
   }
 

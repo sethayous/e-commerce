@@ -5,6 +5,7 @@ import { QueryProvider } from "@/src/components/providers/query-provider";
 import { Navbar } from "@/src/components/layout/navbar";
 import { Footer } from "@/src/components/layout/footer";
 import { CartDrawer } from "@/src/components/features/cart-drawer";
+import { ChatbotWidget } from "@/src/components/features/chatbot-widget";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -28,6 +29,7 @@ export default function RootLayout({
             <div className="flex flex-col min-h-screen">
               <Navbar />
               <CartDrawer />
+              <ChatbotWidget />
               <main className="flex-1">{children}</main>
               <Footer />
             </div>

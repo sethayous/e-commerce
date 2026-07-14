@@ -1,29 +1,31 @@
 "use client";
+
 import { create } from "zustand";
-import { persist, createJSONStorage } from "zustand/middleware";
+import { createJSONStorage, persist } from "zustand/middleware";
+import { api } from "@/src/lib/api";
 import {
-  api,
-  setTokens,
-  clearTokens,
-  hydrateTokens,
-} from "@/src/lib/api-client";
+  clearAuthTokens,
+  hasStoredAccessToken,
+  hydrateAuthTokens,
+} from "@/src/lib/api/client";
 import type {
   LoginRequest,
+  ProfileUpdateRequest,
   RegisterRequest,
   UserResponse,
 } from "@/src/types/api";
 
 interface AuthState {
   user: UserResponse | null;
-  accessToken: string | null;
   isLoading: boolean;
   error: string | null;
   _hasHydrated: boolean;
-  setHasHydrated: (v: boolean) => void;
+  setHasHydrated: (value: boolean) => void;
   login: (payload: LoginRequest) => Promise<void>;
   register: (payload: RegisterRequest) => Promise<void>;
   logout: () => Promise<void>;
   fetchMe: () => Promise<void>;
+  updateProfile: (payload: ProfileUpdateRequest) => Promise<UserResponse>;
   clearError: () => void;
 }
 
@@ -31,30 +33,29 @@ export const useAuthStore = create<AuthState>()(
   persist(
     (set, get) => ({
       user: null,
-      accessToken: null,
       isLoading: false,
       error: null,
       _hasHydrated: false,
-      setHasHydrated: (v) => set({ _hasHydrated: v }),
+
+      setHasHydrated: (value) => set({ _hasHydrated: value }),
 
       login: async (payload) => {
         set({ isLoading: true, error: null });
         try {
-          const tokens = await api.auth.login(payload);
-
-          // api.auth.login() already called setTokens()
-          // No need to touch localStorage here.
-
+          await api.auth.login(payload);
           const user = await api.auth.me();
-
-          set({
-            user,
-            accessToken: tokens.access_token,
-            isLoading: false,
-          });
-        } catch (err: any) {
-          set({ isLoading: false, error: err.message ?? "Login failed" });
-          throw err;
+          set({ user, isLoading: false });
+          try {
+            const { useCartStore } = await import("@/src/store/cart-store");
+            await useCartStore.getState().fetchCart();
+          } catch {
+            // Cart failures must not invalidate a successful login.
+          }
+        } catch (error) {
+          const message =
+            error instanceof Error ? error.message : "Unable to sign in";
+          set({ user: null, isLoading: false, error: message });
+          throw error;
         }
       },
 
@@ -62,16 +63,12 @@ export const useAuthStore = create<AuthState>()(
         set({ isLoading: true, error: null });
         try {
           await api.auth.register(payload);
-          await get().login({
-            email: payload.email,
-            password: payload.password,
-          });
-        } catch (err: any) {
-          set({
-            isLoading: false,
-            error: err.message ?? "Registration failed",
-          });
-          throw err;
+          await get().login({ email: payload.email, password: payload.password });
+        } catch (error) {
+          const message =
+            error instanceof Error ? error.message : "Unable to register";
+          set({ isLoading: false, error: message });
+          throw error;
         }
       },
 
@@ -80,54 +77,66 @@ export const useAuthStore = create<AuthState>()(
         try {
           await api.auth.logout();
         } catch {
+          // Local logout must still succeed when the API is temporarily unavailable.
         } finally {
-          if (typeof window !== "undefined")
-            localStorage.removeItem("access_token");
-          clearTokens();
+          clearAuthTokens();
           try {
             const { useCartStore } = await import("@/src/store/cart-store");
             useCartStore.getState().clearCartState();
-          } catch {}
-          set({ user: null, accessToken: null, isLoading: false, error: null });
+          } catch {
+            // The auth state can still be cleared if the cart chunk fails.
+          }
+          set({ user: null, isLoading: false, error: null });
         }
       },
 
       fetchMe: async () => {
-        const { accessToken } = get();
-        if (!accessToken) return;
-        hydrateTokens(accessToken);
+        hydrateAuthTokens();
+        if (!hasStoredAccessToken()) {
+          set({ user: null });
+          return;
+        }
         try {
           const user = await api.auth.me();
-          set({ user });
+          set({ user, error: null });
         } catch {
-          set({ user: null, accessToken: null });
+          clearAuthTokens();
+          set({ user: null });
         }
+      },
+
+      updateProfile: async (payload) => {
+        const user = await api.users.updateProfile(payload);
+        set({ user });
+        return user;
       },
 
       clearError: () => set({ error: null }),
     }),
     {
       name: "auth-store",
-      storage: createJSONStorage(() =>
-        typeof window !== "undefined" ? localStorage : ({} as Storage),
-      ),
-      partialize: (s) => ({ user: s.user, accessToken: s.accessToken }),
+      storage: createJSONStorage(() => localStorage),
+      partialize: (state) => ({ user: state.user }),
       onRehydrateStorage: () => (state) => {
-        // Called once Zustand has finished loading from localStorage
+        hydrateAuthTokens();
         state?.setHasHydrated(true);
-        if (state?.accessToken) {
-          hydrateTokens(state.accessToken);
+        if (hasStoredAccessToken()) {
+          void state?.fetchMe();
         }
       },
     },
   ),
 );
 
-export const useUser = () => useAuthStore((s) => s.user);
-export const useIsAuthenticated = () => useAuthStore((s) => s.user !== null);
-export const useHasHydrated = () => useAuthStore((s) => s._hasHydrated);
+export const useUser = () => useAuthStore((state) => state.user);
+export const useIsAuthenticated = () =>
+  useAuthStore((state) => state.user !== null);
+export const useHasHydrated = () =>
+  useAuthStore((state) => state._hasHydrated);
 export const useIsAdmin = () =>
   useAuthStore(
-    (s) => s.user?.role === "admin" || s.user?.role === "super_admin",
+    (state) =>
+      state.user?.role === "admin" || state.user?.role === "super_admin",
   );
-export const useIsVendor = () => useAuthStore((s) => s.user?.role === "vendor");
+export const useIsVendor = () =>
+  useAuthStore((state) => state.user?.role === "vendor");

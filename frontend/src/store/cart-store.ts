@@ -1,6 +1,7 @@
 "use client";
+
 import { create } from "zustand";
-import { api } from "@/src/lib/api-client";
+import { api } from "@/src/lib/api";
 import type { CartResponse } from "@/src/types/api";
 
 interface CartState {
@@ -8,14 +9,13 @@ interface CartState {
   isLoading: boolean;
   isOpen: boolean;
   fetchCart: () => Promise<void>;
-  addItem: (
-    productId: string,
-    quantity?: number,
-    variantId?: string,
-  ) => Promise<void>;
+  addItem: (variantId: string, quantity?: number) => Promise<void>;
+  updateItem: (itemId: string, quantity: number) => Promise<void>;
   removeItem: (itemId: string) => Promise<void>;
+  applyCoupon: (code: string) => Promise<void>;
+  removeCoupon: () => Promise<void>;
   clearCart: () => Promise<void>;
-  clearCartState: () => void; // local-only reset (called on logout)
+  clearCartState: () => void;
   openCart: () => void;
   closeCart: () => void;
 }
@@ -29,50 +29,71 @@ export const useCartStore = create<CartState>()((set, get) => ({
     set({ isLoading: true });
     try {
       const cart = await api.cart.get();
-      set({ cart, isLoading: false });
-    } catch {
+      set({ cart });
+    } finally {
       set({ isLoading: false });
     }
   },
 
-  addItem: async (productId, quantity = 1, variantId) => {
+  addItem: async (variantId, quantity = 1) => {
     set({ isLoading: true });
     try {
-      await api.cart.addItem(productId, quantity, variantId);
-      await get().fetchCart();
-      set({ isOpen: true });
-    } catch {
+      const cart = await api.cart.addItem(variantId, quantity);
+      set({ cart, isOpen: true });
+    } finally {
       set({ isLoading: false });
-      throw new Error("Failed to add item to cart");
     }
+  },
+
+  updateItem: async (itemId, quantity) => {
+    const cart = await api.cart.updateItem(itemId, quantity);
+    set({ cart });
   },
 
   removeItem: async (itemId) => {
-    const prev = get().cart;
-    if (prev)
+    const previous = get().cart;
+    if (previous) {
       set({
-        cart: { ...prev, items: prev.items.filter((i) => i.id !== itemId) },
+        cart: {
+          ...previous,
+          items: previous.items.filter((item) => item.id !== itemId),
+        },
       });
-    try {
-      await api.cart.removeItem(itemId);
-    } catch {
-      set({ cart: prev ?? null });
     }
+    try {
+      const cart = await api.cart.removeItem(itemId);
+      set({ cart });
+      void api.analytics
+        .track("remove_from_cart", undefined, { cart_item_id: itemId }, true)
+        .catch(() => undefined);
+    } catch (error) {
+      set({ cart: previous });
+      throw error;
+    }
+  },
+
+  applyCoupon: async (code) => {
+    const cart = await api.cart.applyCoupon(code);
+    set({ cart });
+  },
+
+  removeCoupon: async () => {
+    const cart = await api.cart.removeCoupon();
+    set({ cart });
   },
 
   clearCart: async () => {
-    const prev = get().cart;
+    const previous = get().cart;
     set({ cart: null });
     try {
       await api.cart.clear();
-    } catch {
-      set({ cart: prev ?? null });
+    } catch (error) {
+      set({ cart: previous });
+      throw error;
     }
   },
 
-  // Called on logout — just wipes local state, no API call needed
   clearCartState: () => set({ cart: null, isOpen: false }),
-
   openCart: () => set({ isOpen: true }),
   closeCart: () => set({ isOpen: false }),
 }));

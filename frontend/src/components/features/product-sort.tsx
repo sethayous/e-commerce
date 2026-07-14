@@ -27,8 +27,6 @@ const SORT_OPTIONS = [
 
 export function ProductSort({ searchParams }: Props) {
   const router = useRouter();
-  const currentKey = `${searchParams.sort_by ?? "created_at"}_${searchParams.sort_dir ?? "desc"}`;
-
   function handleChange(e: React.ChangeEvent<HTMLSelectElement>) {
     const [sort_by, sort_dir] = e.target.value.split("_dir_");
     const params = new URLSearchParams();
