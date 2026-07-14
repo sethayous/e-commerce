@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { api } from "@/src/lib/api-client";
 import { useIsAuthenticated, useUser } from "@/src/store/auth-store";
 import type { OrderResponse } from "@/src/types/api";
+import type { LucideIcon } from "lucide-react";
 import {
   Package,
   Clock,
@@ -17,7 +18,7 @@ import {
 
 const STATUS_CONFIG: Record<
   string,
-  { label: string; color: string; Icon: any }
+  { label: string; color: string; Icon: LucideIcon }
 > = {
   pending: {
     label: "Pending",
@@ -64,11 +65,11 @@ export default function CustomerDashboardPage() {
       return;
     }
     api.orders
-      .list(1)
+      .list({ page: 1 })
       .then((r) => setOrders(r.items))
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, [isAuthenticated]);
+  }, [isAuthenticated, router]);
 
   return (
     <div className="max-w-4xl mx-auto px-4 py-8">

@@ -1,7 +1,4 @@
-/**
- * React Query hooks for cart operations.
- * Cart mutations use optimistic updates for instant UI feedback.
- */
+/** React Query hooks for variant-based cart operations. */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import toast from "react-hot-toast";
@@ -23,33 +20,37 @@ export function useCart() {
 }
 
 export function useAddToCart() {
-  const qc = useQueryClient();
-  const addItem = useCartStore((s) => s.addItem);
+  const queryClient = useQueryClient();
+  const addItem = useCartStore((state) => state.addItem);
+
   return useMutation({
     mutationFn: ({
-      productId,
-      quantity = 1,
       variantId,
+      quantity = 1,
     }: {
-      productId: string;
+      variantId: string;
       quantity?: number;
-      variantId?: string;
-    }) => addItem(productId, quantity, variantId),
+    }) => addItem(variantId, quantity),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: cartKeys.all });
+      queryClient.invalidateQueries({ queryKey: cartKeys.all });
     },
-    onError: (e: any) => toast.error(e.message ?? "Could not add item"),
+    onError: (error: Error) => {
+      toast.error(error.message || "Could not add item");
+    },
   });
 }
 
 export function useRemoveFromCart() {
-  const qc = useQueryClient();
-  const removeItem = useCartStore((s) => s.removeItem);
+  const queryClient = useQueryClient();
+  const removeItem = useCartStore((state) => state.removeItem);
+
   return useMutation({
     mutationFn: (itemId: string) => removeItem(itemId),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: cartKeys.all });
+      queryClient.invalidateQueries({ queryKey: cartKeys.all });
     },
-    onError: (e: any) => toast.error(e.message ?? "Could not remove item"),
+    onError: (error: Error) => {
+      toast.error(error.message || "Could not remove item");
+    },
   });
 }

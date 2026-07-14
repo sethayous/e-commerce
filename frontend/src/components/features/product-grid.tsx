@@ -1,7 +1,8 @@
-import { api } from "@/src/lib/api-client";
+import Link from "next/link";
+import { api, ApiError } from "@/src/lib/api-client";
 import { ProductCard } from "@/src/components/features/product-card";
 import { Pagination } from "@/src/components/ui/pagination";
-import Link from "next/link";
+import type { PaginatedResponse, ProductListItem, ProductSortBy, SortDirection } from "@/src/types/api";
 
 interface SearchParams {
   [key: string]: string | undefined;
@@ -15,94 +16,88 @@ interface SearchParams {
   page?: string;
 }
 
-export async function ProductGrid({
-  searchParams,
-}: {
-  searchParams: SearchParams;
-}) {
-  const page = parseInt(searchParams.page ?? "1", 10);
+const SORT_FIELDS = new Set<ProductSortBy>([
+  "created_at",
+  "base_price",
+  "average_rating",
+  "view_count",
+]);
+
+function parseSortBy(value?: string): ProductSortBy {
+  return value && SORT_FIELDS.has(value as ProductSortBy)
+    ? (value as ProductSortBy)
+    : "created_at";
+}
+
+function parseSortDirection(value?: string): SortDirection {
+  return value === "asc" ? "asc" : "desc";
+}
+
+export async function ProductGrid({ searchParams }: { searchParams: SearchParams }) {
+  let result: PaginatedResponse<ProductListItem> | null = null;
+  let error: unknown = null;
 
   try {
-    const result = await api.products.list({
+    result = await api.products.list({
       q: searchParams.q,
       category_id: searchParams.category_id,
-      min_price: searchParams.min_price
-        ? parseFloat(searchParams.min_price)
-        : undefined,
-      max_price: searchParams.max_price
-        ? parseFloat(searchParams.max_price)
-        : undefined,
+      min_price: searchParams.min_price ? Number(searchParams.min_price) : undefined,
+      max_price: searchParams.max_price ? Number(searchParams.max_price) : undefined,
       is_featured: searchParams.is_featured === "true" ? true : undefined,
-      page,
+      page: Number.parseInt(searchParams.page ?? "1", 10),
       page_size: 20,
-      sort_by: (searchParams.sort_by as any) ?? "created_at",
-      sort_dir: (searchParams.sort_dir as "asc" | "desc") ?? "desc",
+      sort_by: parseSortBy(searchParams.sort_by),
+      sort_dir: parseSortDirection(searchParams.sort_dir),
     });
+  } catch (caught) {
+    error = caught;
+  }
 
-    if (result.items.length === 0) {
-      return (
-        <div className="flex flex-col items-center justify-center py-20 gap-4 text-center">
-          <span className="text-5xl">🔍</span>
-          <h2 className="font-semibold text-lg text-gray-900 dark:text-white">
-            {searchParams.q
-              ? `No results for "${searchParams.q}"`
-              : "No products found"}
-          </h2>
-          <p className="text-sm text-gray-500">
-            Try adjusting your filters or search terms.
-          </p>
-          <Link
-            href="/products"
-            className="text-sm font-medium text-orange-600 hover:text-orange-700"
-          >
-            Clear filters →
-          </Link>
-        </div>
-      );
-    }
-
-    return (
-      <div>
-        <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">
-          {result.total.toLocaleString()} product{result.total !== 1 ? "s" : ""}
-        </p>
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-4">
-          {result.items.map((product, i) => (
-            <ProductCard key={product.id} product={product} priority={i < 4} />
-          ))}
-        </div>
-        {result.pages > 1 && (
-          <div className="mt-10">
-            <Pagination
-              currentPage={result.page}
-              totalPages={result.pages}
-              searchParams={searchParams}
-            />
-          </div>
-        )}
-      </div>
-    );
-  } catch (err: any) {
+  if (error || !result) {
     const isNetworkError =
-      err?.code === "NETWORK_ERROR" || err?.message?.includes("Cannot reach");
+      error instanceof ApiError
+        ? error.code === "NETWORK_ERROR"
+        : error instanceof Error && error.message.includes("Cannot reach");
+    const message = error instanceof Error ? error.message : "An unexpected error occurred.";
     return (
-      <div className="flex flex-col items-center justify-center py-20 gap-4 text-center">
+      <div className="flex flex-col items-center justify-center gap-4 py-20 text-center">
         <span className="text-5xl">{isNetworkError ? "🔌" : "⚠️"}</span>
-        <h2 className="font-semibold text-lg text-gray-900 dark:text-white">
+        <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
           {isNetworkError ? "API not reachable" : "Could not load products"}
         </h2>
-        <p className="text-sm text-gray-500 max-w-sm">
-          {isNetworkError
-            ? "The backend API is not responding. Make sure Docker is running and the API container is healthy."
-            : (err?.message ??
-              "An unexpected error occurred. Please refresh the page.")}
-        </p>
-        {isNetworkError && (
-          <code className="text-xs bg-gray-100 dark:bg-gray-800 px-3 py-1 rounded">
-            docker compose logs api
-          </code>
-        )}
+        <p className="max-w-sm text-sm text-gray-500">{message}</p>
       </div>
     );
   }
+
+  if (result.items.length === 0) {
+    return (
+      <div className="flex flex-col items-center justify-center gap-4 py-20 text-center">
+        <span className="text-5xl">🔍</span>
+        <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
+          {searchParams.q ? `No results for "${searchParams.q}"` : "No products found"}
+        </h2>
+        <p className="text-sm text-gray-500">Try adjusting your filters or search terms.</p>
+        <Link href="/products" className="text-sm font-medium text-orange-600 hover:text-orange-700">Clear filters →</Link>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">
+        {result.total.toLocaleString()} product{result.total !== 1 ? "s" : ""}
+      </p>
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-4">
+        {result.items.map((product, index) => (
+          <ProductCard key={product.id} product={product} priority={index < 4} />
+        ))}
+      </div>
+      {result.pages > 1 && (
+        <div className="mt-10">
+          <Pagination currentPage={result.page} totalPages={result.pages} searchParams={searchParams} />
+        </div>
+      )}
+    </div>
+  );
 }

@@ -1,57 +1,57 @@
-import { apiFetch, apiFetchBlob } from "./client";
 import type {
   DailyRevenuePoint,
   MonthlyRevenuePoint,
+  OrderStatus,
   OrderStatusSummary,
   VendorDashboard,
   VendorOrderListResponse,
+  VendorProductDetail,
   VendorProductListResponse,
 } from "@/src/types/vendor";
+import { apiFetch, apiFetchBlob, buildQuery } from "./client";
 
-/** GET the vendor's summary KPIs (today's/monthly revenue, order + product totals). */
-export function getVendorDashboard() {
-  return apiFetch<VendorDashboard>("/vendor/dashboard");
-}
+export const vendorApi = {
+  dashboard: () => apiFetch<VendorDashboard>("/vendor/dashboard"),
+  dailyRevenue: (days = 30) =>
+    apiFetch<DailyRevenuePoint[]>(
+      `/vendor/revenue/daily${buildQuery({ days })}`,
+    ),
+  monthlyRevenue: (months = 12) =>
+    apiFetch<MonthlyRevenuePoint[]>(
+      `/vendor/revenue/monthly${buildQuery({ months })}`,
+    ),
+  orders: (
+    params: { page?: number; page_size?: number; status?: OrderStatus } = {},
+  ) =>
+    apiFetch<VendorOrderListResponse>(
+      `/vendor/orders${buildQuery(params)}`,
+    ),
+  orderSummary: () =>
+    apiFetch<OrderStatusSummary>("/vendor/orders/summary"),
+  products: (
+    params: { page?: number; page_size?: number; search?: string } = {},
+  ) =>
+    apiFetch<VendorProductListResponse>(
+      `/vendor/products${buildQuery(params)}`,
+    ),
+  product: (productId: string) =>
+    apiFetch<VendorProductDetail>(`/vendor/products/${productId}`),
+  exportReport: (days = 30) =>
+    apiFetchBlob(`/vendor/reports/export${buildQuery({ days })}`),
+};
 
-/** GET daily revenue points for the last `days` days. */
-export function getDailyRevenue(days = 30) {
-  return apiFetch<DailyRevenuePoint[]>(`/vendor/revenue/daily?days=${days}`);
-}
-
-/** GET monthly revenue points for the last 12 months. */
-export function getMonthlyRevenue() {
-  return apiFetch<MonthlyRevenuePoint[]>("/vendor/revenue/monthly");
-}
-
-/** GET the vendor's most recent orders. */
-export function getVendorOrders(pageSize = 20) {
-  return apiFetch<VendorOrderListResponse>(
-    `/vendor/orders?page_size=${pageSize}`,
-  );
-}
-
-/** GET order counts grouped by status. */
-export function getOrderSummary() {
-  return apiFetch<OrderStatusSummary>("/vendor/orders/summary");
-}
-
-/** GET the vendor's products, optionally filtered by a search term. */
-export function getVendorProducts({
+export const getVendorDashboard = vendorApi.dashboard;
+export const getDailyRevenue = vendorApi.dailyRevenue;
+export const getMonthlyRevenue = () => vendorApi.monthlyRevenue(12);
+export const getVendorOrders = (pageSize = 20) =>
+  vendorApi.orders({ page_size: pageSize });
+export const getOrderSummary = vendorApi.orderSummary;
+export const getVendorProducts = ({
   search,
   pageSize = 100,
-}: { search?: string; pageSize?: number } = {}) {
-  const query = search ? `&search=${encodeURIComponent(search)}` : "";
-  return apiFetch<VendorProductListResponse>(
-    `/vendor/products?page_size=${pageSize}${query}`,
-  );
-}
-
-/** DELETE (deactivate) a product. */
-export function deleteProduct(productId: string) {
-  return apiFetch<void>(`/products/${productId}`, { method: "DELETE" });
-}
-
-/** GET a CSV export of the vendor's report for the last `days` days. */
-export function exportVendorReport(days = 30) {
-  return apiFetchBlob(`/vendor/reports/export?days=${days}`);
-}
+}: { search?: string; pageSize?: number } = {}) =>
+  vendorApi.products({ search, page_size: pageSize });
+export const getVendorProduct = vendorApi.product;
+export const deleteProduct = (productId: string) =>
+  apiFetch<void>(`/products/${productId}`, { method: "DELETE" });
+export const exportVendorReport = vendorApi.exportReport;

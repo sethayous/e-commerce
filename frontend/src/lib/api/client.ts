@@ -1,71 +1,220 @@
-// Thin fetch wrapper shared by every admin API call. Centralizing this
-// means the base URL, auth header, and error handling only need to be
-// correct in one place instead of being copy-pasted into every call site.
+/** Shared HTTP client for both browser and Next.js server components. */
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000/api/v1'
+const SERVER_API_URL = process.env.API_URL ?? "http://api:8000/api/v1";
+const BROWSER_API_URL =
+  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1";
 
-/** Thrown for any non-2xx response so callers (and React Query's onError) can catch it. */
+const ACCESS_KEY = "access_token";
+const REFRESH_KEY = "refresh_token";
+
+let accessToken: string | null = null;
+let refreshToken: string | null = null;
+let refreshPromise: Promise<string> | null = null;
+
+export function getApiBaseUrl(): string {
+  return typeof window === "undefined" ? SERVER_API_URL : BROWSER_API_URL;
+}
+
+
+export function resolveMediaUrl(value: string | null | undefined): string {
+  if (!value) return "/placeholder-product.png";
+  if (/^(?:https?:|data:|blob:)/i.test(value)) return value;
+
+  const apiBase = getApiBaseUrl();
+  const fallbackOrigin =
+    typeof window === "undefined" ? "http://localhost" : window.location.origin;
+
+  try {
+    const apiUrl = new URL(apiBase, fallbackOrigin);
+    return new URL(value.startsWith("/") ? value : `/${value}`, apiUrl.origin)
+      .toString();
+  } catch {
+    return value;
+  }
+}
+
+export function setAuthTokens(access: string, refresh: string): void {
+  accessToken = access;
+  refreshToken = refresh;
+  if (typeof window !== "undefined") {
+    localStorage.setItem(ACCESS_KEY, access);
+    localStorage.setItem(REFRESH_KEY, refresh);
+  }
+}
+
+export function hydrateAuthTokens(): void {
+  if (typeof window === "undefined") return;
+  accessToken = localStorage.getItem(ACCESS_KEY);
+  refreshToken = localStorage.getItem(REFRESH_KEY);
+}
+
+export function clearAuthTokens(): void {
+  accessToken = null;
+  refreshToken = null;
+  if (typeof window !== "undefined") {
+    localStorage.removeItem(ACCESS_KEY);
+    localStorage.removeItem(REFRESH_KEY);
+  }
+}
+
+export function hasStoredAccessToken(): boolean {
+  if (typeof window === "undefined") return false;
+  return Boolean(localStorage.getItem(ACCESS_KEY));
+}
+
 export class ApiError extends Error {
-  status: number
-  constructor(message: string, status: number) {
-    super(message)
-    this.name = 'ApiError'
-    this.status = status
+  constructor(
+    public readonly statusCode: number,
+    public readonly code: string,
+    message: string,
+    public readonly details?: unknown,
+  ) {
+    super(message);
+    this.name = "ApiError";
   }
 }
 
-/**
- * Builds the headers every authenticated request needs.
- * Reads the JWT directly from localStorage, same as the original page did.
- * NOTE: if `auth-store` ever starts exposing the access token itself, swap
- * this for `useAuthStore.getState().accessToken` so there's a single
- * source of truth for the token instead of two.
- */
-function getAuthHeaders(): HeadersInit {
-  const token = typeof window !== 'undefined' ? localStorage.getItem('access_token') : null
-  return {
-    Authorization: `Bearer ${token ?? ''}`,
-    'Content-Type': 'application/json',
-  }
+function normalizeError(body: unknown, status: number): ApiError {
+  const payload = body as {
+    error?: { code?: string; message?: string; details?: unknown };
+    detail?: string | Array<{ loc?: unknown[]; msg?: string }>;
+    message?: string;
+  } | null;
+
+  const validationMessage = Array.isArray(payload?.detail)
+    ? payload.detail.map((item) => item.msg).filter(Boolean).join("; ")
+    : undefined;
+
+  return new ApiError(
+    status,
+    payload?.error?.code ?? (status === 422 ? "VALIDATION_ERROR" : "HTTP_ERROR"),
+    payload?.error?.message ??
+      validationMessage ??
+      (typeof payload?.detail === "string" ? payload.detail : undefined) ??
+      payload?.message ??
+      `Request failed with status ${status}`,
+    payload?.error?.details ?? payload?.detail,
+  );
 }
 
-/**
- * Authenticated fetch against the API, typed by the caller.
- * Throws ApiError on any non-2xx response, extracting the server's
- * error message when it's available (matches the `{ error: { message } }`
- * shape the backend returns).
- */
-export async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const res = await fetch(`${API_BASE_URL}${path}`, {
+async function parseResponseBody(response: Response): Promise<unknown> {
+  if (response.status === 204) return undefined;
+  const contentType = response.headers.get("content-type") ?? "";
+  if (contentType.includes("application/json")) return response.json();
+  const text = await response.text();
+  return text || undefined;
+}
+
+async function refreshAccessToken(): Promise<string> {
+  if (!refreshToken && typeof window !== "undefined") {
+    refreshToken = localStorage.getItem(REFRESH_KEY);
+  }
+  if (!refreshToken) throw new ApiError(401, "NO_REFRESH_TOKEN", "No refresh token");
+
+  const response = await fetch(`${getApiBaseUrl()}/auth/refresh`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ refresh_token: refreshToken }),
+  });
+
+  const body = await parseResponseBody(response);
+  if (!response.ok) throw normalizeError(body, response.status);
+
+  const tokens = body as {
+    access_token: string;
+    refresh_token: string;
+  };
+  setAuthTokens(tokens.access_token, tokens.refresh_token);
+  return tokens.access_token;
+}
+
+export async function apiFetch<T>(
+  path: string,
+  options: RequestInit = {},
+  retryOnUnauthorized = true,
+): Promise<T> {
+  if (typeof window !== "undefined" && accessToken === null) {
+    hydrateAuthTokens();
+  }
+
+  const headers = new Headers(options.headers);
+  const isFormData = options.body instanceof FormData;
+  if (!isFormData && options.body != null && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  if (accessToken && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${accessToken}`);
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`${getApiBaseUrl()}${path}`, {
+      ...options,
+      headers,
+    });
+  } catch (error) {
+    throw new ApiError(
+      0,
+      "NETWORK_ERROR",
+      `Cannot reach the API at ${getApiBaseUrl()}`,
+      error,
+    );
+  }
+
+  if (
+    response.status === 401 &&
+    retryOnUnauthorized &&
+    !path.startsWith("/auth/refresh") &&
+    refreshToken
+  ) {
+    refreshPromise ??= refreshAccessToken().finally(() => {
+      refreshPromise = null;
+    });
+    try {
+      await refreshPromise;
+      return apiFetch<T>(path, options, false);
+    } catch (error) {
+      clearAuthTokens();
+      throw error;
+    }
+  }
+
+  const body = await parseResponseBody(response);
+  if (!response.ok) throw normalizeError(body, response.status);
+  return body as T;
+}
+
+export async function apiFetchBlob(
+  path: string,
+  options: RequestInit = {},
+): Promise<Blob> {
+  if (typeof window !== "undefined" && accessToken === null) {
+    hydrateAuthTokens();
+  }
+  const headers = new Headers(options.headers);
+  if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
+
+  const response = await fetch(`${getApiBaseUrl()}${path}`, {
     ...options,
-    headers: { ...getAuthHeaders(), ...options.headers },
-  })
-
-  if (!res.ok) {
-    const body = await res.json().catch(() => null)
-    throw new ApiError(body?.error?.message ?? 'Request failed', res.status)
+    headers,
+  });
+  if (!response.ok) {
+    const body = await parseResponseBody(response);
+    throw normalizeError(body, response.status);
   }
-
-  // Some endpoints (e.g. DELETE) respond 200/204 with no body at all —
-  // res.json() would throw a parse error on that, so only parse when
-  // there's actually something to parse.
-  const text = await res.text()
-  return text ? JSON.parse(text) : (undefined as T)
+  return response.blob();
 }
 
-/**
- * Same as apiFetch, but resolves the response as a Blob instead of JSON.
- * Used for file-download endpoints (e.g. CSV/PDF report exports).
- */
-export async function apiFetchBlob(path: string, options: RequestInit = {}): Promise<Blob> {
-  const res = await fetch(`${API_BASE_URL}${path}`, {
-    ...options,
-    headers: { ...getAuthHeaders(), ...options.headers },
-  })
-
-  if (!res.ok) {
-    throw new ApiError('Request failed', res.status)
+export function buildQuery(params: Record<string, unknown>): string {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || value === null || value === "") continue;
+    query.set(key, String(value));
   }
+  const value = query.toString();
+  return value ? `?${value}` : "";
+}
 
-  return res.blob()
+export function jsonBody(value: unknown): string {
+  return JSON.stringify(value);
 }

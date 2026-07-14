@@ -4,6 +4,7 @@ import { api } from "@/src/lib/api-client";
 import { ProductCard } from "@/src/components/features/product-card";
 import { CategoryGrid } from "@/src/components/features/category-grid";
 import { HeroSection } from "@/src/components/features/hero-section";
+import { RecommendationStrip } from "@/src/components/features/recommendation-strip";
 
 export const metadata: Metadata = {
   title: "Smart E-Commerce – AI-Powered Shopping",
@@ -59,6 +60,8 @@ export default async function HomePage() {
         <CategoryGrid categories={categories} />
       </section>
 
+      <RecommendationStrip />
+
       {/* Featured Products */}
       <section className="py-16 px-4 max-w-7xl mx-auto">
         <div className="flex items-end justify-between mb-8">
@@ -104,17 +107,25 @@ export default async function HomePage() {
       <section className="py-16 bg-gray-50 dark:bg-gray-900">
         <div className="max-w-7xl mx-auto px-4 grid grid-cols-2 gap-8 md:grid-cols-4">
           {[
-            { icon: "🚚", title: "Free Shipping", desc: "On orders over $50" },
             {
-              icon: "🔒",
-              title: "Secure Payment",
-              desc: "Stripe, ABA Pay, KHQR",
+              icon: "📦",
+              title: "Live Inventory",
+              desc: "Availability tracked per product variant",
             },
-            { icon: "↩️", title: "30-Day Returns", desc: "Hassle-free policy" },
             {
-              icon: "💬",
-              title: "24/7 Support",
-              desc: "AI chat + human agents",
+              icon: "💵",
+              title: "Working Checkout",
+              desc: "Cash on delivery with stock reservation",
+            },
+            {
+              icon: "✨",
+              title: "Smart Discovery",
+              desc: "Personalized and similar-product rankings",
+            },
+            {
+              icon: "📊",
+              title: "Behavior Analytics",
+              desc: "Views, clicks, carts, and purchases improve ML",
             },
           ].map(({ icon, title, desc }) => (
             <div

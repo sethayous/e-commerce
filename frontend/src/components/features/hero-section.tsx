@@ -35,10 +35,10 @@ export function HeroSection() {
             View Featured
           </Link>
         </div>
-        <div className="flex items-center gap-6 mt-4 text-white/70 text-sm">
-          <span>✓ Free shipping over $50</span>
-          <span>✓ 30-day returns</span>
-          <span>✓ ABA Pay & KHQR</span>
+        <div className="flex flex-wrap items-center justify-center gap-6 mt-4 text-white/70 text-sm">
+          <span>✓ Live variant stock</span>
+          <span>✓ Cash on delivery</span>
+          <span>✓ Behavior-aware recommendations</span>
         </div>
       </div>
     </section>

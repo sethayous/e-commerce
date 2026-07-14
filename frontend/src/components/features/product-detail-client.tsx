@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useMemo, useState, useEffect } from "react";
 import Image from "next/image";
 import {
   ShoppingCart,
@@ -15,7 +15,7 @@ import {
 import toast from "react-hot-toast";
 import { useCartStore } from "@/src/store/cart-store";
 import { useIsAuthenticated } from "@/src/store/auth-store";
-import { api } from "@/src/lib/api-client";
+import { api, resolveMediaUrl } from "@/src/lib/api-client";
 import type { ProductDetail, ProductVariant } from "@/src/types/api";
 
 interface Props {
@@ -24,8 +24,12 @@ interface Props {
 
 export function ProductDetailClient({ product }: Props) {
   const [selectedImageIndex, setSelectedImageIndex] = useState(0);
+  const activeVariants = useMemo(
+    () => product.variants.filter((variant) => variant.is_active),
+    [product.variants],
+  );
   const [selectedVariant, setSelectedVariant] = useState<ProductVariant | null>(
-    product.variants.filter((v) => v.is_active)[0] ?? null,
+    activeVariants[0] ?? null,
   );
   const [quantity, setQuantity] = useState(1);
   const [isAdding, setIsAdding] = useState(false);
@@ -33,7 +37,10 @@ export function ProductDetailClient({ product }: Props) {
   const isAuthenticated = useIsAuthenticated();
   const addItem = useCartStore((s) => s.addItem);
 
-  const images = product.images.sort((a, b) => a.sort_order - b.sort_order);
+  const images = useMemo(
+    () => [...product.images].sort((a, b) => a.sort_order - b.sort_order),
+    [product.images],
+  );
   const activeImage = images[selectedImageIndex];
 
   const basePrice = parseFloat(product.base_price);
@@ -48,8 +55,10 @@ export function ProductDetailClient({ product }: Props) {
 
   // Track view event on mount
   useEffect(() => {
-    api.analytics.track("view", product.id).catch(() => {});
-  }, [product.id]);
+    void api.analytics
+      .track("view", product.id, undefined, isAuthenticated)
+      .catch(() => undefined);
+  }, [isAuthenticated, product.id]);
 
   async function handleAddToCart() {
     if (!isAuthenticated) {
@@ -58,10 +67,19 @@ export function ProductDetailClient({ product }: Props) {
     }
     setIsAdding(true);
     try {
-      await addItem(product.id, quantity, selectedVariant?.id);
+      if (!selectedVariant) throw new Error("Select an available option");
+      await addItem(selectedVariant.id, quantity);
+      void api.analytics
+        .track(
+          "add_to_cart",
+          product.id,
+          { variant_id: selectedVariant.id, quantity },
+          true,
+        )
+        .catch(() => undefined);
       toast.success("Added to cart!");
-    } catch (err: any) {
-      toast.error(err.message ?? "Failed to add to cart");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to add to cart");
     } finally {
       setIsAdding(false);
     }
@@ -75,7 +93,7 @@ export function ProductDetailClient({ product }: Props) {
         <div className="relative aspect-square rounded-2xl overflow-hidden bg-gray-50 dark:bg-gray-900 border border-gray-100 dark:border-gray-800">
           {activeImage ? (
             <Image
-              src={activeImage.url ?? "/placeholder-product.png"}
+              src={resolveMediaUrl(activeImage.url)}
               alt={activeImage.alt_text ?? product.name}
               fill
               unoptimized
@@ -110,7 +128,7 @@ export function ProductDetailClient({ product }: Props) {
                 }`}
               >
                 <Image
-                  src={img.url}
+                  src={resolveMediaUrl(img.url)}
                   alt={img.alt_text ?? ""}
                   fill
                   unoptimized
@@ -176,15 +194,19 @@ export function ProductDetailClient({ product }: Props) {
         )}
 
         {/* Variants */}
-        {product.variants.filter((v) => v.is_active).length > 0 && (
+        {activeVariants.length > 0 && (
           <div>
             <p className="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
               Options
             </p>
             <div className="flex flex-wrap gap-2">
-              {product.variants
-                .filter((v) => v.is_active)
-                .map((variant) => (
+              {activeVariants.map((variant) => { 
+                  const available = Math.max(
+                    0,
+                    (variant.inventory?.quantity_on_hand ?? 0) -
+                      (variant.inventory?.quantity_reserved ?? 0),
+                  );
+                  return (
                   <button
                     key={variant.id}
                     onClick={() => setSelectedVariant(variant)}
@@ -192,13 +214,14 @@ export function ProductDetailClient({ product }: Props) {
                       selectedVariant?.id === variant.id
                         ? "border-brand-500 bg-brand-50 dark:bg-brand-950 text-brand-700 dark:text-brand-300"
                         : "border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:border-gray-300"
-                    } ${variant.stock_quantity === 0 ? "opacity-40 cursor-not-allowed" : ""}`}
-                    disabled={variant.stock_quantity === 0}
+                    } ${available === 0 ? "opacity-40 cursor-not-allowed" : ""}`}
+                    disabled={available === 0}
                   >
                     {variant.name}
-                    {variant.stock_quantity === 0 && " (OOS)"}
+                    {available === 0 ? " (OOS)" : ` (${available} available)`}
                   </button>
-                ))}
+                  );
+                })}
             </div>
           </div>
         )}
@@ -219,7 +242,19 @@ export function ProductDetailClient({ product }: Props) {
             </span>
             <button
               aria-label="Increase quantity"
-              onClick={() => setQuantity(Math.min(99, quantity + 1))}
+              onClick={() =>
+                setQuantity(
+                  Math.min(
+                    100,
+                    Math.max(
+                      1,
+                      (selectedVariant?.inventory?.quantity_on_hand ?? 0) -
+                        (selectedVariant?.inventory?.quantity_reserved ?? 0),
+                    ),
+                    quantity + 1,
+                  ),
+                )
+              }
               className="w-11 h-11 flex items-center justify-center hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors text-gray-600 dark:text-gray-400"
             >
               <Plus className="w-4 h-4" />
@@ -229,7 +264,12 @@ export function ProductDetailClient({ product }: Props) {
           {/* Add to cart button */}
           <button
             onClick={handleAddToCart}
-            disabled={isAdding}
+            disabled={
+              isAdding ||
+              !selectedVariant ||
+              (selectedVariant.inventory?.quantity_on_hand ?? 0) -
+                (selectedVariant.inventory?.quantity_reserved ?? 0) < quantity
+            }
             className="flex-1 flex items-center justify-center gap-2 bg-brand-500 hover:bg-brand-600 disabled:bg-brand-300 text-white font-semibold py-3 px-6 rounded-xl transition-colors shadow-sm shadow-brand-200 dark:shadow-none"
           >
             <ShoppingCart className="w-5 h-5" />
@@ -268,10 +308,9 @@ export function ProductDetailClient({ product }: Props) {
             <h3 className="font-semibold text-gray-900 dark:text-white mb-2">
               Description
             </h3>
-            <div
-              className="text-sm text-gray-600 dark:text-gray-400 leading-relaxed prose prose-sm dark:prose-invert max-w-none"
-              dangerouslySetInnerHTML={{ __html: product.description }}
-            />
+            <p className="whitespace-pre-line text-sm text-gray-600 dark:text-gray-400 leading-relaxed">
+              {product.description}
+            </p>
           </div>
         )}
       </div>
