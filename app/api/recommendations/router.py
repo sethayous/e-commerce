@@ -1,35 +1,45 @@
-"""Recommendations API."""
+"""Personalized and item-to-item recommendation endpoints."""
 
-from fastapi import APIRouter, Depends, Query
-from sqlalchemy.ext.asyncio import AsyncSession
+from uuid import UUID
 
-from app.core.database.session import get_db
-from app.ml.recommenders.engine import RecommendationEngine
+from fastapi import APIRouter, Query
+
+from app.api.dependencies import RecommendationEngineDep, RecommendationServiceDep
+from app.core.security.dependencies import CurrentUser
 from app.schemas.recommendation import RecommendationResponse
 
-router = APIRouter(
-    prefix="/recommendations",
-    tags=["Recommendations"],
-)
+router = APIRouter(prefix="/recommendations", tags=["Recommendations"])
 
 
-@router.get(
-    "",
-    response_model=RecommendationResponse,
-    summary="Personalized product recommendations",
-)
-async def get_recommendations(
-    limit: int = Query(default=10, ge=1, le=20),
-    db: AsyncSession = Depends(get_db),
+@router.get("", response_model=RecommendationResponse)
+async def personalized(
+    current_user: CurrentUser,
+    service: RecommendationServiceDep,
+    limit: int = Query(default=10, ge=1, le=100),
 ):
-    engine = RecommendationEngine(db)
-    recs = await engine.get_recommendations(
-        user_id=None,
+    return await service.personalized(
+        current_user.id,
         limit=limit,
     )
-    return RecommendationResponse(
-        recommendations=recs,
-        count=len(
-            recs,
-        ),
+
+
+@router.get("/similar/{product_id}", response_model=RecommendationResponse)
+async def similar(
+    product_id: UUID,
+    service: RecommendationServiceDep,
+    limit: int = Query(default=10, ge=1, le=100),
+):
+    return await service.similar_products(
+        product_id,
+        limit=limit,
     )
+
+
+@router.get("/status")
+async def recommendation_status(
+    current_user: CurrentUser,
+    engine: RecommendationEngineDep,
+) -> dict:
+    """Expose the active model version and aggregate training metrics."""
+    del current_user
+    return await engine.status()

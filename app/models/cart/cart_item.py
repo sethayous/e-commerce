@@ -36,10 +36,13 @@ class CartItem(TimestampMixin, Base):
         ),
         CheckConstraint(
             "quantity > 0",
-            name="ck_cart_items_quantity_positive",
+            name="quantity_positive",
+        ),
+        CheckConstraint(
+            "unit_price >= 0",
+            name="unit_price_nonnegative",
         ),
     )
-
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )

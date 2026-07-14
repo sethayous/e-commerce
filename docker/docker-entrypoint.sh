@@ -1,67 +1,40 @@
 #!/bin/sh
-# ════════════════════════════════════════════════════════════════════
-# docker/docker-entrypoint.sh
-# API container entrypoint — runs migrations then starts the server
-# ════════════════════════════════════════════════════════════════════
-set -e
+set -eu
 
-echo "🚀 Starting PhsarKhmer Smart E-Commerce API..."
-echo "   Environment: ${APP_ENV:-development}"
-echo "   Python:      $(python --version)"
+echo "Starting Smart E-Commerce API (${APP_ENV:-development})"
 
-# ── Wait for PostgreSQL ────────────────────────────────────────────
-echo "⏳ Waiting for PostgreSQL at ${POSTGRES_HOST}:${POSTGRES_PORT}..."
-until python -c "
-import asyncio, asyncpg, sys
+wait_for_postgres() {
+  python - <<'PY'
+import asyncio
+import asyncpg
+import os
 
-async def check():
-    try:
-        conn = await asyncpg.connect(
-            host='${POSTGRES_HOST:-localhost}',
-            port=${POSTGRES_PORT:-5432},
-            user='${POSTGRES_USER:-postgres}',
-            password='${POSTGRES_PASSWORD}',
-            database='${POSTGRES_DB:-ecommerce}',
-        )
-        await conn.close()
-    except Exception as e:
-        sys.exit(1)
+async def main():
+    connection = await asyncpg.connect(
+        host=os.getenv("POSTGRES_HOST", "localhost"),
+        port=int(os.getenv("POSTGRES_PORT", "5432")),
+        user=os.getenv("POSTGRES_USER", "postgres"),
+        password=os.environ["POSTGRES_PASSWORD"],
+        database=os.getenv("POSTGRES_DB", "ecommerce"),
+        timeout=3,
+    )
+    await connection.close()
 
-asyncio.run(check())
-" 2>/dev/null; do
-    echo "   PostgreSQL unavailable — retrying in 2s..."
-    sleep 2
+asyncio.run(main())
+PY
+}
+
+until wait_for_postgres 2>/dev/null; do
+  echo "PostgreSQL is unavailable; retrying in 2 seconds"
+  sleep 2
 done
-echo "✅ PostgreSQL is ready"
 
-# ── Wait for Redis ─────────────────────────────────────────────────
-echo "⏳ Waiting for Redis at ${REDIS_HOST}:${REDIS_PORT}..."
-until python -c "
-import redis, sys
-r = redis.Redis(host='${REDIS_HOST:-localhost}', port=${REDIS_PORT:-6379}, socket_timeout=2)
-try:
-    r.ping()
-except Exception:
-    sys.exit(1)
-" 2>/dev/null; do
-    echo "   Redis unavailable — retrying in 2s..."
-    sleep 2
-done
-echo "✅ Redis is ready"
-
-# ── Run database migrations ────────────────────────────────────────
 if [ "${RUN_MIGRATIONS:-true}" = "true" ]; then
-    echo "🔄 Running Alembic migrations..."
-    alembic upgrade head
-    echo "✅ Migrations complete"
+  alembic upgrade head
 fi
 
-# ── Seed data (development only) ───────────────────────────────────
-if [ "${APP_ENV}" = "development" ] && [ "${SEED_DATA:-false}" = "true" ]; then
-    echo "🌱 Seeding development data..."
-    python scripts/seed_data.py
+if [ "${APP_ENV:-development}" = "development" ] && [ "${SEED_DATA:-false}" = "true" ]; then
+  python scripts/seed_all.py
 fi
 
-# ── Hand off to the CMD ────────────────────────────────────────────
-echo "🎯 Starting application: $*"
 exec "$@"

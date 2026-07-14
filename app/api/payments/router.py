@@ -1,27 +1,67 @@
-"""Payments & Webhooks API."""
+"""Payment processing, refunds, and verified provider webhooks."""
+
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.contracts import PaymentProcessRequest, RefundPaymentRequest
 from app.core.database.session import get_db
+from app.core.exceptions.http import NotFoundException
+from app.core.security.dependencies import AdminUser, CurrentUser
+from app.schemas.payment import PaymentResponse
+from app.services.order_service import OrderService
 from app.services.payment_service import PaymentService
 
 router = APIRouter(prefix="/payments", tags=["Payments"])
 
 
-@router.post("/webhooks/stripe", summary="Stripe webhook receiver")
+@router.post("/process", response_model=PaymentResponse)
+async def process_payment(
+    payload: PaymentProcessRequest,
+    current_user: CurrentUser,
+    db: AsyncSession = Depends(get_db),
+):
+    order = await OrderService(db).get_order(payload.order_id, user_id=current_user.id)
+    return await PaymentService(db).process_payment(
+        order,
+        payload.provider,
+        payload.payment_method_token,
+        customer_email=current_user.email,
+    )
+
+
+@router.get("/orders/{order_id}", response_model=PaymentResponse)
+async def get_order_payment(
+    order_id: UUID, current_user: CurrentUser, db: AsyncSession = Depends(get_db)
+):
+    order = await OrderService(db).get_order(order_id, user_id=current_user.id)
+    if order.payment is None:
+        raise NotFoundException("Payment", order_id)
+    return order.payment
+
+
+@router.post("/orders/{order_id}/refund", response_model=PaymentResponse)
+async def refund_payment(
+    order_id: UUID,
+    payload: RefundPaymentRequest,
+    current_user: AdminUser,
+    db: AsyncSession = Depends(get_db),
+):
+    order = await OrderService(db).get_order(order_id)
+    if order.payment is None:
+        raise NotFoundException("Payment", order_id)
+    return await PaymentService(db).refund_payment(order.payment, payload.amount)
+
+
+@router.post("/webhooks/stripe")
 async def stripe_webhook(
     request: Request,
     stripe_signature: str = Header(alias="stripe-signature"),
     db: AsyncSession = Depends(get_db),
 ):
-    payload = await request.body()
-    service = PaymentService(db)
-    return await service.handle_webhook("stripe", payload, stripe_signature)
-
-
-@router.post("/webhooks/paypal", summary="PayPal IPN / webhook receiver")
-async def paypal_webhook(request: Request, db: AsyncSession = Depends(get_db)):
-    payload = await request.body()
-    service = PaymentService(db)
-    return await service.handle_webhook("paypal", payload, "")
+    return await PaymentService(db).handle_webhook(
+        "stripe",
+        await request.body(),
+        stripe_signature,
+    )

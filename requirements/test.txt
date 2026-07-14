@@ -345,3 +345,19 @@ yarl==1.24.2
     # via
     #   aio-pika
     #   aiormq
+
+# ML test dependencies (test.in also includes ml.in)
+joblib==1.5.3
+    # via -r requirements/ml.in
+narwhals==2.23.0
+    # via -r requirements/ml.in
+numpy==2.5.1
+    # via -r requirements/ml.in
+pandas==3.0.3
+    # via -r requirements/ml.in
+scikit-learn==1.9.0
+    # via -r requirements/ml.in
+scipy==1.18.0
+    # via -r requirements/ml.in
+threadpoolctl==3.6.0
+    # via -r requirements/ml.in

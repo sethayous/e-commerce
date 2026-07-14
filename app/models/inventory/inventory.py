@@ -24,23 +24,23 @@ class Inventory(TimestampMixin, Base):
     __table_args__ = (
         CheckConstraint(
             "quantity_on_hand >= 0",
-            name="ck_inventory_quantity_on_hand_nonnegative",
+            name="quantity_on_hand_nonnegative",
         ),
         CheckConstraint(
             "quantity_reserved >= 0",
-            name="ck_inventory_quantity_reserved_nonnegative",
+            name="quantity_reserved_nonnegative",
         ),
         CheckConstraint(
             "quantity_reserved <= quantity_on_hand",
-            name="ck_inventory_reserved_lte_on_hand",
+            name="quantity_reserved_lte_on_hand",
         ),
         CheckConstraint(
             "reorder_point >= 0",
-            name="ck_inventory_reorder_point_nonnegative",
+            name="reorder_point_nonnegative",
         ),
         CheckConstraint(
             "reorder_quantity >= 0",
-            name="ck_inventory_reorder_quantity_nonnegative",
+            name="reorder_quantity_nonnegative",
         ),
     )
 

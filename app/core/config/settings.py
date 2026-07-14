@@ -1,21 +1,36 @@
-"""
-Application configuration using Pydantic v2 BaseSettings.
-All configuration values are loaded from environment variables with strong typing.
-"""
+"""Typed application settings loaded from environment variables."""
+
+from __future__ import annotations
 
 from functools import lru_cache
-from typing import Annotated, Any
+import json
+from pathlib import Path
+from typing import Annotated, Any, Literal
+from urllib.parse import quote
 
-from pydantic import AnyHttpUrl, BeforeValidator
+from pydantic import BeforeValidator, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
-def parse_cors(v: Any) -> list[str] | str:
-    if isinstance(v, str) and not v.startswith("["):
-        return [i.strip() for i in v.split(",")]
-    elif isinstance(v, list | str):
-        return v
-    raise ValueError(v)
+def _parse_csv(value: Any) -> list[str]:
+    if value is None or value == "":
+        return []
+    if isinstance(value, list):
+        return [str(item).strip() for item in value if str(item).strip()]
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not stripped:
+            return []
+        if stripped.startswith("["):
+            parsed = json.loads(stripped)
+            if not isinstance(parsed, list):
+                raise TypeError("Expected a JSON array")
+            return [str(item).strip() for item in parsed if str(item).strip()]
+        return [item.strip() for item in stripped.split(",") if item.strip()]
+    raise TypeError("Expected a comma-separated string or list")
+
+
+CsvList = Annotated[list[str], BeforeValidator(_parse_csv)]
 
 
 class Settings(BaseSettings):
@@ -24,134 +39,174 @@ class Settings(BaseSettings):
         env_ignore_empty=True,
         extra="ignore",
         env_file_encoding="utf-8",
+        case_sensitive=True,
     )
 
-    # ── Application ──────────────────────────────────────────────────────────
+    # Application
     APP_NAME: str = "Smart E-Commerce Platform"
     APP_VERSION: str = "1.0.0"
-    APP_ENV: str = "development"  # development | staging | production
+    APP_ENV: Literal["development", "test", "staging", "production"] = "development"
     DEBUG: bool = False
     API_V1_PREFIX: str = "/api/v1"
+    DOCS_ENABLED: bool = True
+    LOG_LEVEL: str = "INFO"
+    LOG_FORMAT: Literal["json", "text"] = "text"
 
-    # ── Security ─────────────────────────────────────────────────────────────
-    SECRET_KEY: str
+    # Security
+    SECRET_KEY: SecretStr
     JWT_ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
-    REFRESH_TOKEN_EXPIRE_DAYS: int = 7
-    BCRYPT_ROUNDS: int = 12
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=60, gt=0)
+    REFRESH_TOKEN_EXPIRE_DAYS: int = Field(default=7, gt=0)
+    BCRYPT_ROUNDS: int = Field(default=12, ge=10, le=16)
+    BACKEND_CORS_ORIGINS: CsvList = []
+    ALLOWED_HOSTS: CsvList = ["localhost", "127.0.0.1", "testserver"]
+    ENABLE_RATE_LIMITING: bool = True
+    RATE_LIMIT_REQUESTS: int = Field(default=100, gt=0)
+    RATE_LIMIT_PERIOD: int = Field(default=60, gt=0)
+    ENABLE_SECURITY_HEADERS: bool = True
 
-    # ── Database ─────────────────────────────────────────────────────────────
+    # Database
     POSTGRES_HOST: str = "localhost"
-    POSTGRES_PORT: int = 5432
+    POSTGRES_PORT: int = Field(default=5432, ge=1, le=65535)
     POSTGRES_DB: str = "ecommerce"
     POSTGRES_USER: str = "ecom"
-    POSTGRES_PASSWORD: str
+    POSTGRES_PASSWORD: SecretStr
+    DB_POOL_SIZE: int = Field(default=10, ge=1)
+    DB_MAX_OVERFLOW: int = Field(default=20, ge=0)
+    DB_POOL_TIMEOUT_SECONDS: int = Field(default=30, ge=1)
+    DB_POOL_RECYCLE_SECONDS: int = Field(default=1800, ge=60)
 
-    # Async DSN built from components
-    @property
-    def ASYNC_DATABASE_URL(self) -> str:
-        return (
-            f"postgresql+asyncpg://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}"
-            f"@{self.POSTGRES_HOST}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
-        )
-
-    @property
-    def SYNC_DATABASE_URL(self) -> str:
-        """Used by Alembic migrations (sync driver)."""
-        return (
-            f"postgresql+psycopg://{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}"
-            f"@{self.POSTGRES_HOST}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
-        )
-
-    # ── Redis ─────────────────────────────────────────────────────────────────
+    # Redis
     REDIS_HOST: str = "localhost"
-    REDIS_PORT: int = 6379
-    REDIS_PASSWORD: str = ""
-    REDIS_DB: int = 0
-    CACHE_TTL_SECONDS: int = 300  # 5 minutes default
+    REDIS_PORT: int = Field(default=6379, ge=1, le=65535)
+    REDIS_PASSWORD: SecretStr = SecretStr("")
+    REDIS_DB: int = Field(default=0, ge=0)
+    CACHE_TTL_SECONDS: int = Field(default=300, ge=1)
 
-    @property
-    def REDIS_URL(self) -> str:
-        if self.REDIS_PASSWORD:
-            return f"redis://:{self.REDIS_PASSWORD}@{self.REDIS_HOST}:{self.REDIS_PORT}/{self.REDIS_DB}"
-        return f"redis://{self.REDIS_HOST}:{self.REDIS_PORT}/{self.REDIS_DB}"
-
-    # ── RabbitMQ / Celery ────────────────────────────────────────────────────
+    # RabbitMQ / Celery
     RABBITMQ_HOST: str = "localhost"
-    RABBITMQ_PORT: int = 5672
-    RABBITMQ_USER: str = "guest"
-    RABBITMQ_PASSWORD: str = "guest"
+    RABBITMQ_PORT: int = Field(default=5672, ge=1, le=65535)
+    RABBITMQ_USER: str = "ecommerce"
+    RABBITMQ_PASSWORD: SecretStr = SecretStr("ecommerce")
     RABBITMQ_VHOST: str = "/"
+    CELERY_RESULT_BACKEND: str | None = None
 
-    @property
-    def CELERY_BROKER_URL(self) -> str:
-        return (
-            f"amqp://{self.RABBITMQ_USER}:{self.RABBITMQ_PASSWORD}"
-            f"@{self.RABBITMQ_HOST}:{self.RABBITMQ_PORT}{self.RABBITMQ_VHOST}"
-        )
-
-    CELERY_RESULT_BACKEND: str = "redis://localhost:6379/1"
-
-    # ── Elasticsearch ────────────────────────────────────────────────────────
+    # Elasticsearch
+    ELASTICSEARCH_ENABLED: bool = True
     ELASTICSEARCH_URL: str = "http://localhost:9200"
     ELASTICSEARCH_PRODUCT_INDEX: str = "products"
+    ELASTICSEARCH_PRODUCT_SHARDS: int = Field(default=1, ge=1)
+    ELASTICSEARCH_PRODUCT_REPLICAS: int = Field(default=0, ge=0)
 
-    # ── CORS ─────────────────────────────────────────────────────────────────
-    BACKEND_CORS_ORIGINS: Annotated[
-        list[AnyHttpUrl] | str, BeforeValidator(parse_cors)
-    ] = []
+    # Recommendation engine / ML
+    RECOMMENDATION_BATCH_SIZE: int = Field(default=10, ge=1, le=100)
+    MIN_INTERACTIONS_FOR_CF: int = Field(default=5, ge=1)
+    ML_TRAINING_WINDOW_DAYS: int = Field(default=180, ge=7, le=1095)
+    ML_EVENT_HALF_LIFE_DAYS: int = Field(default=45, ge=1, le=365)
+    ML_MAX_RECOMMENDATIONS: int = Field(default=100, ge=10, le=500)
+    ML_NEIGHBORS_PER_ITEM: int = Field(default=30, ge=2, le=200)
+    ML_CACHE_TTL_SECONDS: int = Field(default=172800, ge=300)
+    ML_ARTIFACT_DIR: Path = Path("/app/data/ml")
+    ML_ARTIFACT_FILENAME: str = "recommendation_bundle.json.gz"
 
-    # ── Email ─────────────────────────────────────────────────────────────────
+    # Email
     SMTP_HOST: str = "smtp.sendgrid.net"
-    SMTP_PORT: int = 587
+    SMTP_PORT: int = Field(default=587, ge=1, le=65535)
     SMTP_USER: str = ""
-    SMTP_PASSWORD: str = ""
+    SMTP_PASSWORD: SecretStr = SecretStr("")
     EMAILS_FROM_EMAIL: str = "noreply@ecommerce.com"
     EMAILS_FROM_NAME: str = "E-Commerce Platform"
 
-    # ── Storage (S3-compatible) ───────────────────────────────────────────────
+    # Storage
     AWS_ACCESS_KEY_ID: str = ""
-    AWS_SECRET_ACCESS_KEY: str = ""
+    AWS_SECRET_ACCESS_KEY: SecretStr = SecretStr("")
     AWS_S3_BUCKET: str = "ecommerce-assets"
     AWS_S3_REGION: str = "ap-southeast-1"
     CDN_BASE_URL: str = ""
 
-    # ── Payment Gateways ─────────────────────────────────────────────────────
-    STRIPE_SECRET_KEY: str = ""
-    STRIPE_WEBHOOK_SECRET: str = ""
+    # Payments
+    STRIPE_SECRET_KEY: SecretStr = SecretStr("")
+    STRIPE_WEBHOOK_SECRET: SecretStr = SecretStr("")
     PAYPAL_CLIENT_ID: str = ""
-    PAYPAL_CLIENT_SECRET: str = ""
-    PAYPAL_MODE: str = "sandbox"  # sandbox | live
-    ABA_PAYWAY_API_KEY: str = ""
+    PAYPAL_CLIENT_SECRET: SecretStr = SecretStr("")
+    PAYPAL_MODE: Literal["sandbox", "live"] = "sandbox"
+    ABA_PAYWAY_API_KEY: SecretStr = SecretStr("")
     ABA_PAYWAY_MERCHANT_ID: str = ""
 
-    # ── Rate Limiting ────────────────────────────────────────────────────────
-    RATE_LIMIT_REQUESTS: int = 100
-    RATE_LIMIT_PERIOD: int = 60  # seconds
-
-    # ── Recommendation Engine ─────────────────────────────────────────────────
-    RECOMMENDATION_BATCH_SIZE: int = 10
-    MIN_INTERACTIONS_FOR_CF: int = 5
-
-    # ── Logging ───────────────────────────────────────────────────────────────
-    LOG_LEVEL: str = "INFO"
-    LOG_FORMAT: str = "json"  # json | text
-
-    # ── Frontend ──────────────────────────────────────────────────────────────
     FRONTEND_URL: str = "http://localhost:3000"
-
-    # ── Backend ──────────────────────────────────────────────────────────────
     BACKEND_URL: str = "http://localhost:8000"
+
+    @property
+    def ASYNC_DATABASE_URL(self) -> str:
+        password = quote(self.POSTGRES_PASSWORD.get_secret_value(), safe="")
+        user = quote(self.POSTGRES_USER, safe="")
+        return (
+            f"postgresql+asyncpg://{user}:{password}@{self.POSTGRES_HOST}:"
+            f"{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
+        )
+
+    @property
+    def SYNC_DATABASE_URL(self) -> str:
+        password = quote(self.POSTGRES_PASSWORD.get_secret_value(), safe="")
+        user = quote(self.POSTGRES_USER, safe="")
+        return (
+            f"postgresql+psycopg://{user}:{password}@{self.POSTGRES_HOST}:"
+            f"{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
+        )
+
+    @property
+    def REDIS_URL(self) -> str:
+        password = self.REDIS_PASSWORD.get_secret_value()
+        auth = f":{quote(password, safe='')}@" if password else ""
+        return f"redis://{auth}{self.REDIS_HOST}:{self.REDIS_PORT}/{self.REDIS_DB}"
+
+    @property
+    def CELERY_BROKER_URL(self) -> str:
+        user = quote(self.RABBITMQ_USER, safe="")
+        password = quote(self.RABBITMQ_PASSWORD.get_secret_value(), safe="")
+        vhost = self.RABBITMQ_VHOST
+        encoded_vhost = "/" if vhost == "/" else f"/{quote(vhost.lstrip('/'), safe='')}"
+        return (
+            f"amqp://{user}:{password}@{self.RABBITMQ_HOST}:"
+            f"{self.RABBITMQ_PORT}{encoded_vhost}"
+        )
+
+    @property
+    def EFFECTIVE_CELERY_RESULT_BACKEND(self) -> str:
+        return self.CELERY_RESULT_BACKEND or self.REDIS_URL.rsplit("/", 1)[0] + "/1"
+
+    @property
+    def CORS_ORIGINS(self) -> list[str]:
+        return [str(origin).rstrip("/") for origin in self.BACKEND_CORS_ORIGINS]
+
+    @property
+    def ML_ARTIFACT_PATH(self) -> Path:
+        return self.ML_ARTIFACT_DIR / self.ML_ARTIFACT_FILENAME
+
+    @model_validator(mode="after")
+    def validate_environment(self) -> "Settings":
+        secret = self.SECRET_KEY.get_secret_value()
+        if len(secret) < 32:
+            raise ValueError("SECRET_KEY must contain at least 32 characters")
+        if self.APP_ENV == "production":
+            lowered = secret.lower()
+            if any(
+                marker in lowered
+                for marker in ("change", "secret", "example", "replace", "placeholder")
+            ):
+                raise ValueError("Production SECRET_KEY appears to be a placeholder")
+            if "*" in self.CORS_ORIGINS:
+                raise ValueError("Wildcard CORS origins are not allowed in production")
+            if "*" in self.ALLOWED_HOSTS:
+                raise ValueError("Wildcard allowed hosts are not allowed in production")
+            if self.DEBUG:
+                raise ValueError("DEBUG must be disabled in production")
+        return self
 
 
 @lru_cache
 def get_settings() -> Settings:
-    """
-    Cached settings singleton.
-    Import and call this anywhere: from app.core.config.settings import get_settings
-    """
-    return Settings()
+    return Settings()  # type: ignore[call-arg]
 
 
-# Module-level convenience alias
 settings = get_settings()

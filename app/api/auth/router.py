@@ -1,108 +1,85 @@
-"""
-Authentication API endpoints.
+"""Authentication and refresh-token session endpoints."""
 
-POST /api/v1/auth/register   – create a new customer account
-POST /api/v1/auth/login      – obtain access + refresh tokens
-POST /api/v1/auth/refresh    – exchange refresh token for new pair
-POST /api/v1/auth/logout     – revoke current refresh token
-POST /api/v1/auth/logout-all – revoke all refresh tokens (all devices)
-GET  /api/v1/auth/me         – get the current authenticated user
-"""
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database.session import get_db
-from app.core.security.dependencies import CurrentUser, get_current_user
+from app.core.security.dependencies import CurrentUser
 from app.schemas.auth import (
     LoginRequest,
     RefreshRequest,
     RegisterRequest,
     TokenResponse,
 )
+from app.schemas.refresh_token import RefreshTokenSessionResponse
 from app.schemas.user import UserResponse
 from app.services.auth_service import AuthService
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 
-@router.post(
-    "/register",
-    response_model=UserResponse,
-    status_code=status.HTTP_201_CREATED,
-    summary="Register a new customer account",
-)
-async def register(
-    payload: RegisterRequest,
-    db: AsyncSession = Depends(get_db),
-) -> UserResponse:
-    service = AuthService(db)
-    user = await service.register(payload)
-    return UserResponse.model_validate(user)
+def _client_ip(request: Request) -> str | None:
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return forwarded.split(",", 1)[0].strip()
+    return request.client.host if request.client else None
 
 
 @router.post(
-    "/login",
-    response_model=TokenResponse,
-    summary="Authenticate and receive JWT tokens",
+    "/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED
 )
+async def register(payload: RegisterRequest, db: AsyncSession = Depends(get_db)):
+    return await AuthService(db).register(payload)
+
+
+@router.post("/login", response_model=TokenResponse)
 async def login(
-    payload: LoginRequest,
-    request: Request,
-    db: AsyncSession = Depends(get_db),
-) -> TokenResponse:
-    service = AuthService(db)
-    tokens = await service.login(
+    payload: LoginRequest, request: Request, db: AsyncSession = Depends(get_db)
+):
+    return await AuthService(db).login(
         payload,
         user_agent=request.headers.get("user-agent"),
-        ip_address=request.client.host if request.client else None,
+        ip_address=_client_ip(request),
     )
-    return tokens
 
 
-@router.post(
-    "/refresh",
-    response_model=TokenResponse,
-    summary="Refresh access token using a valid refresh token",
-)
-async def refresh_tokens(
-    payload: RefreshRequest,
-    db: AsyncSession = Depends(get_db),
-) -> TokenResponse:
-    service = AuthService(db)
-    return await service.refresh(payload.refresh_token)
+@router.post("/refresh", response_model=TokenResponse)
+async def refresh(
+    payload: RefreshRequest, request: Request, db: AsyncSession = Depends(get_db)
+):
+    return await AuthService(db).refresh(
+        payload.refresh_token,
+        user_agent=request.headers.get("user-agent"),
+        ip_address=_client_ip(request),
+    )
 
 
-@router.post(
-    "/logout",
-    status_code=status.HTTP_204_NO_CONTENT,
-    summary="Revoke the current refresh token",
-)
-async def logout(
-    payload: RefreshRequest,
-    db: AsyncSession = Depends(get_db),
-) -> None:
-    service = AuthService(db)
-    await service.logout(payload.refresh_token)
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+async def logout(payload: RefreshRequest, db: AsyncSession = Depends(get_db)) -> None:
+    await AuthService(db).logout(payload.refresh_token)
 
 
-@router.post(
-    "/logout-all",
-    status_code=status.HTTP_204_NO_CONTENT,
-    summary="Revoke all refresh tokens (sign out from all devices)",
-)
+@router.post("/logout-all", status_code=status.HTTP_204_NO_CONTENT)
 async def logout_all(
-    current_user=Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    current_user: CurrentUser, db: AsyncSession = Depends(get_db)
 ) -> None:
-    service = AuthService(db)
-    await service.logout_all_devices(current_user.id)
+    await AuthService(db).logout_all_devices(current_user.id)
 
 
-@router.get(
-    "/me",
-    response_model=UserResponse,
-    summary="Get the currently authenticated user",
-)
-async def get_me(current_user: CurrentUser) -> UserResponse:
-    return UserResponse.model_validate(current_user)
+@router.get("/sessions", response_model=list[RefreshTokenSessionResponse])
+async def list_sessions(current_user: CurrentUser, db: AsyncSession = Depends(get_db)):
+    return await AuthService(db).list_active_sessions(current_user.id)
+
+
+@router.delete("/sessions/{token_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def revoke_session(
+    token_id: UUID, current_user: CurrentUser, db: AsyncSession = Depends(get_db)
+) -> None:
+    await AuthService(db).revoke_session(current_user.id, token_id)
+
+
+@router.get("/me", response_model=UserResponse)
+async def current_account(current_user: CurrentUser):
+    return current_user

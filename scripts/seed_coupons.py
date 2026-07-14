@@ -68,7 +68,9 @@ async def seed_coupons(session: AsyncSession) -> list[Coupon]:
         created += 1
 
     await session.flush()
-    success(f"Coupons ready ({created} created, {len(COUPONS) - created} already existed).")
+    success(
+        f"Coupons ready ({created} created, {len(COUPONS) - created} already existed)."
+    )
     return new_coupons
 
 

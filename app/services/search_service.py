@@ -1,17 +1,7 @@
-"""
-Elasticsearch service for product full-text search.
+"""Elasticsearch adapter for product full-text search.
 
-Provides:
-  - create_product_index()  – create index with analysers and mappings
-  - index_product()         – upsert a product document
-  - delete_product()        – remove a product document
-  - search_products()       – full-text search with filtering and pagination
-  - bulk_index_products()   – efficiently re-index all products
-
-Architecture note:
-  - ES is used for search; PostgreSQL remains the system of record.
-  - On ES unavailability, ProductRepository.search() serves as SQL fallback.
-  - Index is rebuilt nightly via a Celery periodic task.
+PostgreSQL remains the source of truth. These functions return ``None`` on
+search-cluster unavailability so callers can fall back to ProductRepository.
 """
 
 from __future__ import annotations
@@ -28,20 +18,28 @@ from app.models.catalog.product import Product
 
 logger = logging.getLogger(__name__)
 
-ES_INDEX = settings.ELASTICSEARCH_PRODUCT_INDEX
-ES_BASE = settings.ELASTICSEARCH_URL.rstrip("/")
+ES_INDEX = getattr(settings, "ELASTICSEARCH_PRODUCT_INDEX", "products")
+ES_BASE = str(
+    getattr(settings, "ELASTICSEARCH_URL", "http://elasticsearch:9200")
+).rstrip("/")
 
-# ── Index mapping ─────────────────────────────────────────────────────────────
 PRODUCT_INDEX_MAPPING = {
     "settings": {
-        "number_of_shards": 2,
-        "number_of_replicas": 1,
+        "number_of_shards": int(getattr(settings, "ELASTICSEARCH_PRODUCT_SHARDS", 1)),
+        "number_of_replicas": int(
+            getattr(settings, "ELASTICSEARCH_PRODUCT_REPLICAS", 0)
+        ),
         "analysis": {
             "analyzer": {
                 "product_analyzer": {
                     "type": "custom",
                     "tokenizer": "standard",
-                    "filter": ["lowercase", "asciifolding", "stop", "product_shingle"],
+                    "filter": [
+                        "lowercase",
+                        "asciifolding",
+                        "stop",
+                        "product_shingle",
+                    ],
                 },
                 "product_search_analyzer": {
                     "type": "custom",
@@ -65,16 +63,14 @@ PRODUCT_INDEX_MAPPING = {
                 "type": "text",
                 "analyzer": "product_analyzer",
                 "search_analyzer": "product_search_analyzer",
-                "boost": 3.0,
             },
             "slug": {"type": "keyword"},
             "description": {"type": "text", "analyzer": "product_analyzer"},
             "short_description": {
                 "type": "text",
                 "analyzer": "product_analyzer",
-                "boost": 1.5,
             },
-            "sku": {"type": "keyword", "boost": 2.0},
+            "sku": {"type": "keyword"},
             "category_id": {"type": "keyword"},
             "category_name": {"type": "keyword"},
             "vendor_id": {"type": "keyword"},
@@ -86,25 +82,25 @@ PRODUCT_INDEX_MAPPING = {
             "review_count": {"type": "integer"},
             "view_count": {"type": "integer"},
             "attributes": {"type": "object", "enabled": False},
-            "primary_image_url": {"type": "keyword", "index": False},
+            "primary_image": {"type": "keyword", "index": False},
             "created_at": {"type": "date"},
         }
     },
 }
 
 
-# ── Client factory ────────────────────────────────────────────────────────────
 def _get_client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(base_url=ES_BASE, timeout=10.0)
+    return httpx.AsyncClient(
+        base_url=ES_BASE,
+        timeout=httpx.Timeout(10.0),
+    )
 
 
 def build_product_document(product: Product) -> dict[str, Any]:
-
     primary_image = next(
-        (img.url for img in product.images if img.is_primary),
+        (image.url for image in product.images if image.is_primary),
         product.images[0].url if product.images else None,
     )
-
     return {
         "id": str(product.id),
         "name": product.name,
@@ -116,108 +112,132 @@ def build_product_document(product: Product) -> dict[str, Any]:
         "category_name": product.category.name if product.category else "",
         "vendor_id": str(product.vendor_id),
         "base_price": float(product.base_price),
-        "sale_price": (float(product.sale_price) if product.sale_price else None),
+        "sale_price": float(product.sale_price) if product.sale_price else None,
         "is_active": product.is_active,
         "is_featured": product.is_featured,
         "average_rating": float(product.average_rating),
         "review_count": product.review_count,
         "view_count": product.view_count,
         "attributes": product.attributes,
-        "primary_image_url": primary_image,
+        "primary_image": primary_image,
         "created_at": product.created_at.isoformat(),
     }
 
 
-# ── Index management ──────────────────────────────────────────────────────────
 async def create_product_index(recreate: bool = False) -> bool:
-    """
-    Create the products index with custom mappings and analysers.
-    If recreate=True, deletes and recreates the index (use with caution in prod).
-    """
     try:
         async with _get_client() as client:
-            if recreate:
-                await client.delete(f"/{ES_INDEX}", ignore_errors=True)
+            exists_response = await client.head(f"/{ES_INDEX}")
+            exists = exists_response.status_code == 200
 
-            resp = await client.put(f"/{ES_INDEX}", json=PRODUCT_INDEX_MAPPING)
-            if resp.status_code in (200, 400):  # 400 = already exists
-                logger.info("ES index '%s' ready", ES_INDEX)
+            if recreate and exists:
+                delete_response = await client.delete(f"/{ES_INDEX}")
+                if delete_response.status_code not in {200, 202, 404}:
+                    logger.warning(
+                        "Could not delete Elasticsearch index %s: %s",
+                        ES_INDEX,
+                        delete_response.text,
+                    )
+                    return False
+                exists = False
+
+            if exists:
                 return True
-            logger.warning("ES index creation returned %d", resp.status_code)
+
+            response = await client.put(
+                f"/{ES_INDEX}",
+                json=PRODUCT_INDEX_MAPPING,
+            )
+            if response.status_code in {200, 201}:
+                return True
+            logger.warning(
+                "Elasticsearch index creation failed (%s): %s",
+                response.status_code,
+                response.text,
+            )
             return False
-    except Exception as exc:
-        logger.warning("Could not create ES index: %s", exc)
+    except (httpx.HTTPError, ValueError):
+        logger.warning("Elasticsearch index creation failed", exc_info=True)
         return False
 
 
-# ── Document operations ───────────────────────────────────────────────────────
-async def index_product(doc: dict[str, Any]) -> bool:
-    """
-    Upsert a product document into Elasticsearch.
-    doc must include an 'id' field (UUID string).
-    """
-    product_id = doc.get("id")
+async def index_product(document: dict[str, Any]) -> bool:
+    product_id = document.get("id")
     if not product_id:
         return False
     try:
         async with _get_client() as client:
-            resp = await client.put(f"/{ES_INDEX}/_doc/{product_id}", json=doc)
-            return resp.status_code in (200, 201)
-    except Exception as exc:
-        logger.warning("ES index_product failed for %s: %s", product_id, exc)
+            response = await client.put(
+                f"/{ES_INDEX}/_doc/{product_id}",
+                json=document,
+                params={"refresh": "false"},
+            )
+            return response.status_code in {200, 201}
+    except httpx.HTTPError:
+        logger.warning("Elasticsearch product indexing failed", exc_info=True)
         return False
 
 
 async def delete_product(product_id: str | UUID) -> bool:
-    """Remove a product document from the index."""
     try:
         async with _get_client() as client:
-            resp = await client.delete(f"/{ES_INDEX}/_doc/{product_id}")
-            return resp.status_code in (200, 404)
-    except Exception as exc:
-        logger.warning("ES delete_product failed for %s: %s", product_id, exc)
+            response = await client.delete(
+                f"/{ES_INDEX}/_doc/{product_id}",
+                params={"refresh": "false"},
+            )
+            return response.status_code in {200, 404}
+    except httpx.HTTPError:
+        logger.warning("Elasticsearch product deletion failed", exc_info=True)
         return False
 
 
-async def bulk_index_products(docs: list[dict[str, Any]]) -> tuple[int, int]:
-    """
-    Bulk upsert products using the ES _bulk API.
-    Returns (successful, failed) counts.
-    """
-    if not docs:
+async def bulk_index_products(
+    documents: list[dict[str, Any]],
+) -> tuple[int, int]:
+    if not documents:
         return 0, 0
-    try:
-        # Build NDJSON bulk body
-        lines: list[str] = []
-        for doc in docs:
-            lines.append(f'{{"index": {{"_id": "{doc["id"]}"}}}}\n')
-            lines.append(json.dumps(doc) + "\n")
-        body = "".join(lines)
 
+    lines: list[str] = []
+    for document in documents:
+        product_id = document.get("id")
+        if not product_id:
+            continue
+        lines.append(
+            json.dumps(
+                {"index": {"_index": ES_INDEX, "_id": product_id}},
+                separators=(",", ":"),
+            )
+        )
+        lines.append(json.dumps(document, default=str, separators=(",", ":")))
+    if not lines:
+        return 0, len(documents)
+
+    body = "\n".join(lines) + "\n"
+    try:
         async with _get_client() as client:
-            resp = await client.post(
-                f"/{ES_INDEX}/_bulk",
+            response = await client.post(
+                "/_bulk",
                 content=body,
                 headers={"Content-Type": "application/x-ndjson"},
             )
-            data = resp.json()
-            if data.get("errors"):
-                failed = sum(
-                    1
-                    for item in data.get("items", [])
-                    if item.get("index", {}).get("error")
-                )
-                return len(docs) - failed, failed
-            return len(docs), 0
-    except Exception as exc:
-        logger.error("ES bulk indexing failed: %s", exc)
-        return 0, len(docs)
+            if not response.is_success:
+                return 0, len(documents)
+            data = response.json()
+            failed = sum(
+                1
+                for item in data.get("items", [])
+                if item.get("index", {}).get("error")
+            )
+            submitted = len(data.get("items", []))
+            return submitted - failed, len(documents) - submitted + failed
+    except (httpx.HTTPError, ValueError):
+        logger.warning("Elasticsearch bulk indexing failed", exc_info=True)
+        return 0, len(documents)
 
 
-# ── Search ────────────────────────────────────────────────────────────────────
 async def search_products(
     query: str | None = None,
-    category_id: str | None = None,
+    category_id: str | UUID | None = None,
     min_price: float | None = None,
     max_price: float | None = None,
     is_featured: bool | None = None,
@@ -226,21 +246,22 @@ async def search_products(
     page: int = 1,
     page_size: int = 20,
 ) -> dict[str, Any] | None:
-    """
-    Execute a full-text search + filtered query against Elasticsearch.
-    Returns None if ES is unavailable (caller falls back to SQL).
-    """
-    from_ = (page - 1) * page_size
+    if page < 1 or not 1 <= page_size <= 100:
+        raise ValueError("page must be >= 1 and page_size must be between 1 and 100")
+    if min_price is not None and max_price is not None and min_price > max_price:
+        raise ValueError("min_price cannot exceed max_price")
+    if sort_dir not in {"asc", "desc"}:
+        raise ValueError("sort_dir must be 'asc' or 'desc'")
 
-    # ── Query construction ─────────────────────────────────────────────────────
-    must: list[dict] = [{"term": {"is_active": True}}]
-    filter_clauses: list[dict] = []
+    must: list[dict[str, Any]] = [{"term": {"is_active": True}}]
+    filters: list[dict[str, Any]] = []
 
-    if query:
+    normalized_query = query.strip() if query else ""
+    if normalized_query:
         must.append(
             {
                 "multi_match": {
-                    "query": query,
+                    "query": normalized_query,
                     "fields": [
                         "name^3",
                         "short_description^1.5",
@@ -253,40 +274,35 @@ async def search_products(
                 }
             }
         )
-
-    if category_id:
-        filter_clauses.append({"term": {"category_id": category_id}})
+    if category_id is not None:
+        filters.append({"term": {"category_id": str(category_id)}})
     if is_featured is not None:
-        filter_clauses.append({"term": {"is_featured": is_featured}})
+        filters.append({"term": {"is_featured": is_featured}})
 
-    price_range: dict[str, Any] = {}
+    price_range: dict[str, float] = {}
     if min_price is not None:
         price_range["gte"] = min_price
     if max_price is not None:
         price_range["lte"] = max_price
     if price_range:
-        filter_clauses.append({"range": {"base_price": price_range}})
+        filters.append({"range": {"base_price": price_range}})
 
-    es_query: dict[str, Any] = {
-        "bool": {
-            "must": must,
-            **({"filter": filter_clauses} if filter_clauses else {}),
-        }
-    }
-
-    # ── Sort ──────────────────────────────────────────────────────────────────
-    SORT_FIELD_MAP = {
+    sort_fields = {
         "created_at": "created_at",
         "base_price": "base_price",
         "average_rating": "average_rating",
         "view_count": "view_count",
     }
-    sort_field = SORT_FIELD_MAP.get(sort_by, "created_at")
-
-    body = {
-        "query": es_query,
-        "sort": [{sort_field: {"order": sort_dir}}, "_score"],
-        "from": from_,
+    selected_sort = sort_fields.get(sort_by, "created_at")
+    body: dict[str, Any] = {
+        "query": {
+            "bool": {
+                "must": must,
+                **({"filter": filters} if filters else {}),
+            }
+        },
+        "sort": [{selected_sort: {"order": sort_dir}}],
+        "from": (page - 1) * page_size,
         "size": page_size,
         "_source": [
             "id",
@@ -297,38 +313,62 @@ async def search_products(
             "average_rating",
             "review_count",
             "is_featured",
-            "primary_image_url",
+            "primary_image",
         ],
-        "highlight": {
-            "fields": {"name": {}, "description": {"fragment_size": 150}},
+    }
+    if normalized_query:
+        body["highlight"] = {
+            "fields": {
+                "name": {},
+                "description": {"fragment_size": 150},
+            },
             "pre_tags": ["<mark>"],
             "post_tags": ["</mark>"],
-        },
-    }
+        }
 
     try:
         async with _get_client() as client:
-            resp = await client.post(f"/{ES_INDEX}/_search", json=body)
-            if not resp.is_success:
+            response = await client.post(
+                f"/{ES_INDEX}/_search",
+                json=body,
+            )
+            if not response.is_success:
                 return None
-            data = resp.json()
-            hits = data.get("hits", {})
-            total = hits.get("total", {}).get("value", 0)
-            items = [
-                {
-                    **h["_source"],
-                    "_score": h.get("_score", 0),
-                    "_highlight": h.get("highlight", {}),
-                }
-                for h in hits.get("hits", [])
-            ]
-            return {
-                "items": items,
-                "total": total,
-                "page": page,
-                "page_size": page_size,
-                "pages": (total + page_size - 1) // page_size,
-            }
-    except Exception as exc:
-        logger.warning("ES search failed: %s", exc)
+            data = response.json()
+    except (httpx.HTTPError, ValueError):
+        logger.warning("Elasticsearch search failed", exc_info=True)
         return None
+
+    hits = data.get("hits", {})
+    total_data = hits.get("total", 0)
+    total = (
+        int(total_data.get("value", 0))
+        if isinstance(total_data, dict)
+        else int(total_data or 0)
+    )
+    items = [
+        {
+            **hit.get("_source", {}),
+            "_score": hit.get("_score"),
+            "_highlight": hit.get("highlight", {}),
+        }
+        for hit in hits.get("hits", [])
+    ]
+    return {
+        "items": items,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "pages": (total + page_size - 1) // page_size,
+    }
+
+
+class SearchService:
+    """Class facade for dependency-injected callers."""
+
+    create_product_index = staticmethod(create_product_index)
+    index_product = staticmethod(index_product)
+    delete_product = staticmethod(delete_product)
+    bulk_index_products = staticmethod(bulk_index_products)
+    search_products = staticmethod(search_products)
+    build_product_document = staticmethod(build_product_document)

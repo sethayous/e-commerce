@@ -4,6 +4,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.models.enums.order import OrderStatus
+from app.models.enums.payment import PaymentProvider
+
 
 class CheckoutRequest(BaseModel):
     shipping_address: dict[str, str]
@@ -11,7 +14,7 @@ class CheckoutRequest(BaseModel):
     coupon_code: str | None = None
     notes: str | None = None
 
-    payment_provider: str = "stripe"
+    payment_provider: PaymentProvider = PaymentProvider.STRIPE
 
     @field_validator("shipping_address")
     @classmethod
@@ -37,6 +40,8 @@ class OrderItemResponse(BaseModel):
 
     id: UUID
     product_id: UUID
+    variant_id: UUID | None = None
+    variant_name: str | None = None
     product_name: str
     sku: str
     quantity: int
@@ -49,7 +54,7 @@ class OrderResponse(BaseModel):
 
     id: UUID
     order_number: str
-    status: str
+    status: OrderStatus
 
     subtotal: Decimal
     discount_amount: Decimal

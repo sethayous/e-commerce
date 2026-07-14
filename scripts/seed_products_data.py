@@ -48,8 +48,11 @@ from app.models.auth.user import User
 from app.models.catalog.category import Category
 from app.models.catalog.product import Product
 from app.models.catalog.product_image import ProductImage
+from app.models.catalog.product_variant import ProductVariant
+from app.models.enums.inventory import InventoryTransactionType
 from app.models.enums.user import UserRole
 from app.models.inventory.inventory import Inventory
+from app.models.inventory.inventory_transaction import InventoryTransaction
 from seed_categories import CATEGORIES, CATEGORY_IMAGES
 from utils import (
     SeededVendor,
@@ -77,91 +80,316 @@ CATEGORY_THEMES: dict[str, dict] = {
         "code": "ELEC",
         "price_range": (19.99, 349.99),
         "nouns": [
-            "Wireless Earbuds", "Mechanical Keyboard", "Gaming Mouse",
-            "Bluetooth Speaker", "Smart Watch", "Portable Power Bank",
-            "4K Webcam", "Noise-Cancelling Headphones", "Wireless Charger",
-            "Home Security Camera", "Smart LED Light Strip", "USB-C Hub",
-            "Fitness Tracker Band", "Portable SSD Drive", "Mini Projector",
+            "Wireless Earbuds",
+            "Mechanical Keyboard",
+            "Gaming Mouse",
+            "Bluetooth Speaker",
+            "Smart Watch",
+            "Portable Power Bank",
+            "4K Webcam",
+            "Noise-Cancelling Headphones",
+            "Wireless Charger",
+            "Home Security Camera",
+            "Smart LED Light Strip",
+            "USB-C Hub",
+            "Fitness Tracker Band",
+            "Portable SSD Drive",
+            "Mini Projector",
         ],
-        "brands": ["Nova", "Pulse", "Vertex", "Orbit", "Zenith", "Quantum", "Apex", "Fusion", "Nimbus", "Volt"],
-        "adjectives": ["Pro", "Elite", "Ultra", "Max", "Air", "X-Series", "2.0", "Lite", "Plus", "Studio"],
+        "brands": [
+            "Nova",
+            "Pulse",
+            "Vertex",
+            "Orbit",
+            "Zenith",
+            "Quantum",
+            "Apex",
+            "Fusion",
+            "Nimbus",
+            "Volt",
+        ],
+        "adjectives": [
+            "Pro",
+            "Elite",
+            "Ultra",
+            "Max",
+            "Air",
+            "X-Series",
+            "2.0",
+            "Lite",
+            "Plus",
+            "Studio",
+        ],
     },
     "clothing": {
         "code": "CLTH",
         "price_range": (14.99, 149.99),
         "nouns": [
-            "Denim Jacket", "Wool Sweater", "Running Shorts", "Flannel Shirt",
-            "Linen Trousers", "Puffer Vest", "Graphic Hoodie", "Chino Pants",
-            "Silk Scarf", "Leather Belt", "Cargo Pants", "Knit Beanie",
-            "Athletic Joggers", "Trench Coat", "Polo Shirt",
+            "Denim Jacket",
+            "Wool Sweater",
+            "Running Shorts",
+            "Flannel Shirt",
+            "Linen Trousers",
+            "Puffer Vest",
+            "Graphic Hoodie",
+            "Chino Pants",
+            "Silk Scarf",
+            "Leather Belt",
+            "Cargo Pants",
+            "Knit Beanie",
+            "Athletic Joggers",
+            "Trench Coat",
+            "Polo Shirt",
         ],
-        "brands": ["Northfield", "Harbor & Co", "Wildwood", "Meridian", "Birchline", "Coastal", "Ironwood", "Alderbrook", "Sablewood", "Elmstead"],
-        "adjectives": ["Classic", "Heritage", "Modern Fit", "Relaxed", "Tailored", "Everyday", "Signature", "Original", "Essential", "Premium"],
+        "brands": [
+            "Northfield",
+            "Harbor & Co",
+            "Wildwood",
+            "Meridian",
+            "Birchline",
+            "Coastal",
+            "Ironwood",
+            "Alderbrook",
+            "Sablewood",
+            "Elmstead",
+        ],
+        "adjectives": [
+            "Classic",
+            "Heritage",
+            "Modern Fit",
+            "Relaxed",
+            "Tailored",
+            "Everyday",
+            "Signature",
+            "Original",
+            "Essential",
+            "Premium",
+        ],
     },
     "home-garden": {
         "code": "HOME",
         "price_range": (14.99, 179.99),
         "nouns": [
-            "Cast Iron Skillet", "Ceramic Planter Set", "Memory Foam Pillow",
-            "Standing Desk Lamp", "Bamboo Cutting Board", "Weighted Blanket",
-            "Air Purifier", "Garden Tool Set", "Storage Ottoman", "Wall Clock",
-            "Throw Blanket", "Scented Candle Set", "Kitchen Knife Set",
-            "Indoor Herb Garden Kit", "Area Rug",
+            "Cast Iron Skillet",
+            "Ceramic Planter Set",
+            "Memory Foam Pillow",
+            "Standing Desk Lamp",
+            "Bamboo Cutting Board",
+            "Weighted Blanket",
+            "Air Purifier",
+            "Garden Tool Set",
+            "Storage Ottoman",
+            "Wall Clock",
+            "Throw Blanket",
+            "Scented Candle Set",
+            "Kitchen Knife Set",
+            "Indoor Herb Garden Kit",
+            "Area Rug",
         ],
-        "brands": ["Hearthstone", "Willow & Oak", "Cedar Grove", "Northlane", "Amberly", "Foxglove", "Homestead", "Rivermill", "Clearwater", "Thistle & Co"],
-        "adjectives": ["Deluxe", "Rustic", "Modern", "Compact", "Farmhouse", "Minimalist", "Cozy", "Sturdy", "Classic", "Artisan"],
+        "brands": [
+            "Hearthstone",
+            "Willow & Oak",
+            "Cedar Grove",
+            "Northlane",
+            "Amberly",
+            "Foxglove",
+            "Homestead",
+            "Rivermill",
+            "Clearwater",
+            "Thistle & Co",
+        ],
+        "adjectives": [
+            "Deluxe",
+            "Rustic",
+            "Modern",
+            "Compact",
+            "Farmhouse",
+            "Minimalist",
+            "Cozy",
+            "Sturdy",
+            "Classic",
+            "Artisan",
+        ],
     },
     "sports": {
         "code": "SPRT",
         "price_range": (11.99, 219.99),
         "nouns": [
-            "Resistance Bands Set", "Adjustable Dumbbell", "Trail Running Shoes",
-            "Camping Tent", "Insulated Water Bottle", "Cycling Helmet",
-            "Foam Roller", "Hiking Backpack", "Jump Rope", "Yoga Block Set",
-            "Fishing Rod", "Basketball", "Tennis Racket", "Sleeping Bag",
+            "Resistance Bands Set",
+            "Adjustable Dumbbell",
+            "Trail Running Shoes",
+            "Camping Tent",
+            "Insulated Water Bottle",
+            "Cycling Helmet",
+            "Foam Roller",
+            "Hiking Backpack",
+            "Jump Rope",
+            "Yoga Block Set",
+            "Fishing Rod",
+            "Basketball",
+            "Tennis Racket",
+            "Sleeping Bag",
             "Balance Board",
         ],
-        "brands": ["Summit", "Ridgeline", "Trailhead", "Ironclad", "Peak Performance", "Outland", "Stride", "Basecamp", "Endure", "Momentum"],
-        "adjectives": ["Pro", "All-Terrain", "Lightweight", "Advanced", "Elite", "Trail", "Performance", "Endurance", "Compact", "All-Weather"],
+        "brands": [
+            "Summit",
+            "Ridgeline",
+            "Trailhead",
+            "Ironclad",
+            "Peak Performance",
+            "Outland",
+            "Stride",
+            "Basecamp",
+            "Endure",
+            "Momentum",
+        ],
+        "adjectives": [
+            "Pro",
+            "All-Terrain",
+            "Lightweight",
+            "Advanced",
+            "Elite",
+            "Trail",
+            "Performance",
+            "Endurance",
+            "Compact",
+            "All-Weather",
+        ],
     },
     "beauty": {
         "code": "BEAU",
         "price_range": (5.99, 44.99),
         "nouns": [
-            "Vitamin C Serum", "Hydrating Face Cream", "Matte Lipstick",
-            "Clay Face Mask", "Setting Powder", "Body Lotion", "Hair Repair Oil",
-            "Eyeshadow Palette", "Sunscreen SPF50", "Micellar Water",
-            "Retinol Night Cream", "Lip Balm Trio", "Exfoliating Scrub",
-            "Brow Gel", "Facial Cleanser",
+            "Vitamin C Serum",
+            "Hydrating Face Cream",
+            "Matte Lipstick",
+            "Clay Face Mask",
+            "Setting Powder",
+            "Body Lotion",
+            "Hair Repair Oil",
+            "Eyeshadow Palette",
+            "Sunscreen SPF50",
+            "Micellar Water",
+            "Retinol Night Cream",
+            "Lip Balm Trio",
+            "Exfoliating Scrub",
+            "Brow Gel",
+            "Facial Cleanser",
         ],
-        "brands": ["Lumine", "Verde Botanicals", "Petal & Stone", "Glow Lab", "Bloomwell", "Sable Beauty", "Aurelia", "Marbleglow", "Bare Bloom", "Silkroot"],
-        "adjectives": ["Radiant", "Nourishing", "Botanical", "Everyday", "Advanced", "Gentle", "Brightening", "Restorative", "Pure", "Velvet"],
+        "brands": [
+            "Lumine",
+            "Verde Botanicals",
+            "Petal & Stone",
+            "Glow Lab",
+            "Bloomwell",
+            "Sable Beauty",
+            "Aurelia",
+            "Marbleglow",
+            "Bare Bloom",
+            "Silkroot",
+        ],
+        "adjectives": [
+            "Radiant",
+            "Nourishing",
+            "Botanical",
+            "Everyday",
+            "Advanced",
+            "Gentle",
+            "Brightening",
+            "Restorative",
+            "Pure",
+            "Velvet",
+        ],
     },
     "toys": {
         "code": "TOYS",
         "price_range": (9.99, 119.99),
         "nouns": [
-            "Building Block Set", "Remote Control Car", "Plush Animal",
-            "1000-Piece Puzzle", "Family Board Game", "Art & Craft Kit",
-            "Play Kitchen Set", "Action Figure", "Toy Castle Playset",
-            "Wooden Train Set", "STEM Robotics Kit", "Card Game",
-            "Pop-Up Play Tent", "Ride-On Toy", "Musical Instrument Toy",
+            "Building Block Set",
+            "Remote Control Car",
+            "Plush Animal",
+            "1000-Piece Puzzle",
+            "Family Board Game",
+            "Art & Craft Kit",
+            "Play Kitchen Set",
+            "Action Figure",
+            "Toy Castle Playset",
+            "Wooden Train Set",
+            "STEM Robotics Kit",
+            "Card Game",
+            "Pop-Up Play Tent",
+            "Ride-On Toy",
+            "Musical Instrument Toy",
         ],
-        "brands": ["Playnest", "Tinker Town", "Wonderblock", "Little Explorers", "BrightBrick", "Funcraft", "Kidoo", "Sprocket & Sprout", "Toyworks", "Buildify"],
-        "adjectives": ["Deluxe", "Classic", "Mega", "Junior", "Interactive", "Educational", "Colorful", "Adventure", "Creative", "Starter"],
+        "brands": [
+            "Playnest",
+            "Tinker Town",
+            "Wonderblock",
+            "Little Explorers",
+            "BrightBrick",
+            "Funcraft",
+            "Kidoo",
+            "Sprocket & Sprout",
+            "Toyworks",
+            "Buildify",
+        ],
+        "adjectives": [
+            "Deluxe",
+            "Classic",
+            "Mega",
+            "Junior",
+            "Interactive",
+            "Educational",
+            "Colorful",
+            "Adventure",
+            "Creative",
+            "Starter",
+        ],
     },
     "food-grocery": {
         "code": "FOOD",
         "price_range": (3.99, 34.99),
         "nouns": [
-            "Organic Coffee Beans", "Extra Virgin Olive Oil", "Raw Honey Jar",
-            "Herbal Tea Sampler", "Dark Chocolate Bar Set", "Trail Mix Pack",
-            "Cold-Pressed Juice Set", "Protein Bar Box", "Spice Blend Set",
-            "Granola Pack", "Nut Butter Trio", "Pasta Sauce Jar",
-            "Sparkling Water Pack", "Dried Fruit Mix", "Artisan Bread Mix",
+            "Organic Coffee Beans",
+            "Extra Virgin Olive Oil",
+            "Raw Honey Jar",
+            "Herbal Tea Sampler",
+            "Dark Chocolate Bar Set",
+            "Trail Mix Pack",
+            "Cold-Pressed Juice Set",
+            "Protein Bar Box",
+            "Spice Blend Set",
+            "Granola Pack",
+            "Nut Butter Trio",
+            "Pasta Sauce Jar",
+            "Sparkling Water Pack",
+            "Dried Fruit Mix",
+            "Artisan Bread Mix",
         ],
-        "brands": ["Harvest & Co", "Golden Field", "Meadowbrook", "Sunridge", "Orchard Lane", "Pure Pantry", "Wildflour", "Copper Kettle", "Greenstalk", "Hearth & Grain"],
-        "adjectives": ["Organic", "Artisan", "Small-Batch", "Farm-Fresh", "Premium", "Stone-Ground", "Cold-Pressed", "Handcrafted", "Natural", "Gourmet"],
+        "brands": [
+            "Harvest & Co",
+            "Golden Field",
+            "Meadowbrook",
+            "Sunridge",
+            "Orchard Lane",
+            "Pure Pantry",
+            "Wildflour",
+            "Copper Kettle",
+            "Greenstalk",
+            "Hearth & Grain",
+        ],
+        "adjectives": [
+            "Organic",
+            "Artisan",
+            "Small-Batch",
+            "Farm-Fresh",
+            "Premium",
+            "Stone-Ground",
+            "Cold-Pressed",
+            "Handcrafted",
+            "Natural",
+            "Gourmet",
+        ],
     },
 }
 
@@ -199,17 +427,43 @@ DESCRIPTION_TEMPLATES: dict[str, list[str]] = {
 # Books use a different shape (title/author/genre) so they get their own
 # word pools instead of being forced into CATEGORY_THEMES.
 BOOK_TITLE_NOUNS = [
-    "Garden", "Storm", "Kingdom", "Journey", "Shadow", "Harbor", "Legacy",
-    "Horizon", "Whisper", "Ember", "Labyrinth", "Orchard", "Tide",
-    "Constellation", "Archive",
+    "Garden",
+    "Storm",
+    "Kingdom",
+    "Journey",
+    "Shadow",
+    "Harbor",
+    "Legacy",
+    "Horizon",
+    "Whisper",
+    "Ember",
+    "Labyrinth",
+    "Orchard",
+    "Tide",
+    "Constellation",
+    "Archive",
 ]
 BOOK_TITLE_ADJECTIVES = [
-    "Silent", "Hidden", "Last", "Forgotten", "Golden", "Distant", "Quiet",
-    "Broken", "Endless", "Secret",
+    "Silent",
+    "Hidden",
+    "Last",
+    "Forgotten",
+    "Golden",
+    "Distant",
+    "Quiet",
+    "Broken",
+    "Endless",
+    "Secret",
 ]
 BOOK_GENRES = [
-    "Literary Fiction", "Mystery & Thriller", "Science Fiction", "Fantasy",
-    "Historical Fiction", "Self-Help", "Business", "Biography",
+    "Literary Fiction",
+    "Mystery & Thriller",
+    "Science Fiction",
+    "Fantasy",
+    "Historical Fiction",
+    "Self-Help",
+    "Business",
+    "Biography",
 ]
 BOOK_PRICE_RANGE = (9.99, 27.99)
 BOOK_SKU_CODE = "BOOK"
@@ -241,40 +495,64 @@ def _brand_code(text: str) -> str:
     return cleaned[:4] or "GEN"
 
 
-def _build_attributes(category_slug: str, *, brand: str, adjective: str) -> dict[str, str]:
+def _build_attributes(
+    category_slug: str, *, brand: str, adjective: str
+) -> dict[str, str]:
     if category_slug == "electronics":
         return {
             "Brand": brand,
             "Series": adjective,
-            "Connectivity": random.choice(["Bluetooth 5.3", "Wi-Fi 6", "USB-C", "Bluetooth 5.2"]),
+            "Connectivity": random.choice(
+                ["Bluetooth 5.3", "Wi-Fi 6", "USB-C", "Bluetooth 5.2"]
+            ),
             "Warranty": "1 Year Limited",
         }
     if category_slug == "clothing":
         return {
             "Brand": brand,
             "Fit": adjective,
-            "Material": random.choice(["100% Cotton", "Cotton Blend", "Wool Blend", "Linen", "Polyester Blend"]),
-            "Care": random.choice(["Machine wash cold", "Hand wash only", "Dry clean recommended"]),
+            "Material": random.choice(
+                [
+                    "100% Cotton",
+                    "Cotton Blend",
+                    "Wool Blend",
+                    "Linen",
+                    "Polyester Blend",
+                ]
+            ),
+            "Care": random.choice(
+                ["Machine wash cold", "Hand wash only", "Dry clean recommended"]
+            ),
         }
     if category_slug == "home-garden":
         return {
             "Brand": brand,
             "Style": adjective,
-            "Material": random.choice(["Solid Wood", "Ceramic", "Stainless Steel", "Bamboo", "Cotton Blend"]),
-            "Care": random.choice(["Wipe clean", "Machine washable cover", "Hand wash"]),
+            "Material": random.choice(
+                ["Solid Wood", "Ceramic", "Stainless Steel", "Bamboo", "Cotton Blend"]
+            ),
+            "Care": random.choice(
+                ["Wipe clean", "Machine washable cover", "Hand wash"]
+            ),
         }
     if category_slug == "sports":
         return {
             "Brand": brand,
             "Level": adjective,
-            "Material": random.choice(["Aluminum", "Nylon", "Neoprene", "Rubber", "Polyester"]),
-            "Best For": random.choice(["Indoor use", "Outdoor use", "All-terrain", "Home gym"]),
+            "Material": random.choice(
+                ["Aluminum", "Nylon", "Neoprene", "Rubber", "Polyester"]
+            ),
+            "Best For": random.choice(
+                ["Indoor use", "Outdoor use", "All-terrain", "Home gym"]
+            ),
         }
     if category_slug == "beauty":
         return {
             "Brand": brand,
             "Trait": adjective,
-            "Skin/Hair Type": random.choice(["All Types", "Dry", "Oily", "Combination", "Sensitive"]),
+            "Skin/Hair Type": random.choice(
+                ["All Types", "Dry", "Oily", "Combination", "Sensitive"]
+            ),
             "Size": random.choice(["30ml", "50ml", "100ml", "15g"]),
         }
     if category_slug == "toys":
@@ -288,10 +566,15 @@ def _build_attributes(category_slug: str, *, brand: str, adjective: str) -> dict
         return {
             "Brand": brand,
             "Style": adjective,
-            "Diet": random.choice(["Organic", "Non-GMO", "Vegan", "Gluten-Free", "Standard"]),
+            "Diet": random.choice(
+                ["Organic", "Non-GMO", "Vegan", "Gluten-Free", "Standard"]
+            ),
             "Net Weight": random.choice(["250g", "500g", "1kg", "12oz", "6-pack"]),
         }
-    return {"Brand": brand, "Style": adjective}  # pragma: no cover — guarded by the assert above
+    return {
+        "Brand": brand,
+        "Style": adjective,
+    }  # pragma: no cover — guarded by the assert above
 
 
 def _generate_themed_product(
@@ -322,7 +605,10 @@ def _generate_themed_product(
     short_description = f"{adjective} {noun} from {brand}."
 
     slug = unique_slug(slugify(name), existing_slugs)
-    sku = unique_sku(f"{theme['code']}-{_brand_code(brand)}-{random.randint(1000, 9999)}", existing_skus)
+    sku = unique_sku(
+        f"{theme['code']}-{_brand_code(brand)}-{random.randint(1000, 9999)}",
+        existing_skus,
+    )
     base_price = random_price(*theme["price_range"])
 
     return {
@@ -333,7 +619,9 @@ def _generate_themed_product(
         "sale_price": maybe_sale_price(base_price),
         "short_description": short_description,
         "description": description,
-        "attributes": _build_attributes(category_slug, brand=brand, adjective=adjective),
+        "attributes": _build_attributes(
+            category_slug, brand=brand, adjective=adjective
+        ),
     }
 
 
@@ -362,7 +650,10 @@ def _generate_book_product(
     )
 
     slug = unique_slug(slugify(title), existing_slugs)
-    sku = unique_sku(f"{BOOK_SKU_CODE}-{_brand_code(author)}-{random.randint(1000, 9999)}", existing_skus)
+    sku = unique_sku(
+        f"{BOOK_SKU_CODE}-{_brand_code(author)}-{random.randint(1000, 9999)}",
+        existing_skus,
+    )
     base_price = random_price(*BOOK_PRICE_RANGE)
 
     return {
@@ -386,7 +677,9 @@ async def _load_category_map(session: AsyncSession) -> dict[str, Category]:
     result = await session.execute(select(Category))
     category_map = {cat.slug: cat for cat in result.scalars().all()}
     if not category_map:
-        raise RuntimeError("No categories found. Run seed_categories.py (or seed_all.py) first.")
+        raise RuntimeError(
+            "No categories found. Run seed_categories.py (or seed_all.py) first."
+        )
     return category_map
 
 
@@ -403,7 +696,9 @@ async def seed_products(
     seed_categories() within the same seed_all.py run. When this script runs
     standalone, it's fetched fresh from the database instead.
     """
-    step(f"📦 Creating {products_per_vendor} products for each of {len(vendors)} vendors…")
+    step(
+        f"📦 Creating {products_per_vendor} products for each of {len(vendors)} vendors…"
+    )
 
     if category_map is None:
         category_map = await _load_category_map(session)
@@ -419,10 +714,15 @@ async def seed_products(
 
         for _ in range(products_per_vendor):
             if seeded_vendor.specialty_slug == "books":
-                pdata = _generate_book_product(used_nouns, existing_skus, existing_slugs)
+                pdata = _generate_book_product(
+                    used_nouns, existing_skus, existing_slugs
+                )
             else:
                 pdata = _generate_themed_product(
-                    seeded_vendor.specialty_slug, used_nouns, existing_skus, existing_slugs
+                    seeded_vendor.specialty_slug,
+                    used_nouns,
+                    existing_skus,
+                    existing_slugs,
                 )
 
             product = Product(
@@ -453,12 +753,34 @@ async def seed_products(
                     sort_order=0,
                 )
             )
+            variant = ProductVariant(
+                product_id=product.id,
+                name="Default",
+                sku=unique_sku(f"{product.sku}-DEFAULT", existing_skus),
+                price_modifier=0,
+                attributes={"option": "Default"},
+                is_active=True,
+            )
+            session.add(variant)
+            await session.flush()
+
+            opening_quantity = random.randint(10, 300)
+            inventory = Inventory(
+                variant_id=variant.id,
+                quantity_on_hand=opening_quantity,
+                quantity_reserved=0,
+                reorder_point=10,
+                reorder_quantity=50,
+            )
+            session.add(inventory)
+            await session.flush()
             session.add(
-                Inventory(
-                    product_id=product.id,
-                    quantity_available=random.randint(10, 300),
-                    reorder_point=10,
-                    reorder_quantity=50,
+                InventoryTransaction(
+                    inventory_id=inventory.id,
+                    quantity=opening_quantity,
+                    transaction_type=InventoryTransactionType.INITIAL_STOCK,
+                    reference=f"SEED-{product.sku}",
+                    notes="Initial stock created by the development seed script",
                 )
             )
             created.append(product)

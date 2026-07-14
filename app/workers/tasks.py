@@ -1,56 +1,39 @@
-"""
-Celery worker configuration and background task definitions.
-
-Tasks are organized by domain:
-  - Email notifications
-  - Analytics event processing
-  - Recommendation model training
-  - Inventory alerts
-  - Payment webhooks
-
-To start the worker:
-    celery -A app.workers.celery_app worker --loglevel=info --queues=default,emails,ml
-
-To start the scheduler (beat):
-    celery -A app.workers.celery_app beat --loglevel=info
-"""
+"""Celery application and production-safe background tasks."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from contextlib import asynccontextmanager
+from typing import Any, AsyncIterator
 
+import redis.asyncio as aioredis
 from celery import Celery
 from celery.schedules import crontab
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
 from app.core.config.settings import settings
 
 logger = logging.getLogger(__name__)
 
-# ── Celery app ────────────────────────────────────────────────────────────────
 celery_app = Celery(
     "ecommerce",
     broker=settings.CELERY_BROKER_URL,
-    backend=settings.CELERY_RESULT_BACKEND,
-    include=[
-        "app.workers.tasks",
-    ],
+    backend=settings.EFFECTIVE_CELERY_RESULT_BACKEND,
+    include=["app.workers.tasks"],
 )
-
 celery_app.conf.update(
-    # Serialization
     task_serializer="json",
     result_serializer="json",
     accept_content=["json"],
-    # Timezone
     timezone="UTC",
     enable_utc=True,
-    # Reliability
-    task_acks_late=True,  # ack after task completes (requeue on crash)
+    task_acks_late=True,
     task_reject_on_worker_lost=True,
-    worker_prefetch_multiplier=1,  # fair dispatch
-    # Result expiry
+    worker_prefetch_multiplier=1,
+    broker_connection_retry_on_startup=True,
     result_expires=3600,
-    # Routing
     task_routes={
         "app.workers.tasks.send_order_confirmation_email": {"queue": "emails"},
         "app.workers.tasks.send_welcome_email": {"queue": "emails"},
@@ -58,15 +41,14 @@ celery_app.conf.update(
         "app.workers.tasks.process_payment_webhook": {"queue": "payments"},
         "app.workers.tasks.*": {"queue": "default"},
     },
-    # Periodic tasks (beat schedule)
     beat_schedule={
         "train-recommendation-model-nightly": {
             "task": "app.workers.tasks.train_recommendation_model",
-            "schedule": crontab(hour=2, minute=0),  # 02:00 UTC daily
+            "schedule": crontab(hour=2, minute=0),
         },
         "check-low-inventory-hourly": {
             "task": "app.workers.tasks.check_low_inventory",
-            "schedule": crontab(minute=0),  # every hour
+            "schedule": crontab(minute=0),
         },
         "cleanup-expired-carts-daily": {
             "task": "app.workers.tasks.cleanup_expired_carts",
@@ -76,82 +58,164 @@ celery_app.conf.update(
 )
 
 
-# ── Task definitions ──────────────────────────────────────────────────────────
+def _run(coro):
+    return asyncio.run(coro)
+
+
+@asynccontextmanager
+async def _task_session() -> AsyncIterator[AsyncSession]:
+    """Create a loop-local, non-pooled engine for a Celery task invocation."""
+    engine = create_async_engine(
+        settings.ASYNC_DATABASE_URL,
+        poolclass=NullPool,
+        pool_pre_ping=True,
+    )
+    factory = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
+    try:
+        async with factory() as session:
+            try:
+                yield session
+                await session.commit()
+            except BaseException:
+                await session.rollback()
+                raise
+    finally:
+        await engine.dispose()
 
 
 @celery_app.task(
-    name="app.workers.tasks.send_order_confirmation_email", bind=True, max_retries=3
+    name="app.workers.tasks.train_recommendation_model",
+    bind=True,
+    max_retries=3,
+    autoretry_for=(),
 )
-def send_order_confirmation_email(self, order_id: str) -> dict:
-    """Send order confirmation email after successful checkout."""
+def train_recommendation_model(self) -> dict[str, Any]:
+    """Train, persist, and publish the hybrid recommendation bundle."""
+
+    async def execute() -> dict[str, Any]:
+        # Lazy import keeps scipy/sklearn out of the standard API/worker images.
+        from app.ml.training import train_and_publish
+
+        redis = aioredis.from_url(
+            settings.REDIS_URL,
+            encoding="utf-8",
+            decode_responses=True,
+            socket_connect_timeout=5,
+            socket_timeout=30,
+        )
+        try:
+            async with _task_session() as db:
+                return await train_and_publish(db, redis)
+        finally:
+            await redis.aclose()
+
     try:
-        logger.info("Sending order confirmation email for order %s", order_id)
-        # TODO: Integrate with SendGrid / SES
-        # 1. Load order from DB (create a sync DB session for Celery)
-        # 2. Render email template
-        # 3. Send via SMTP
-        return {"status": "sent", "order_id": order_id}
+        logger.info("Starting recommendation model training")
+        result = _run(execute())
+        logger.info("Recommendation model task finished: %s", result.get("status"))
+        return result
     except Exception as exc:
-        logger.error("Failed to send order confirmation: %s", exc)
-        raise self.retry(exc=exc, countdown=60 * (self.request.retries + 1))
-
-
-@celery_app.task(name="app.workers.tasks.send_welcome_email", bind=True, max_retries=3)
-def send_welcome_email(self, user_id: str) -> dict:
-    """Send welcome email to newly registered users."""
-    try:
-        logger.info("Sending welcome email to user %s", user_id)
-        return {"status": "sent", "user_id": user_id}
-    except Exception as exc:
-        raise self.retry(exc=exc, countdown=30)
-
-
-@celery_app.task(name="app.workers.tasks.track_purchase_event", bind=True)
-def track_purchase_event(self, order_id: str) -> dict:
-    """Persist purchase analytics events for all items in the order."""
-    logger.info("Tracking purchase events for order %s", order_id)
-    # Load order items and insert BehaviorEvent rows for each product
-    return {"status": "tracked", "order_id": order_id}
-
-
-@celery_app.task(name="app.workers.tasks.train_recommendation_model", bind=True)
-def train_recommendation_model(self) -> dict:
-    """
-    Nightly task: retrain collaborative filtering model.
-    Saves updated model artifacts to Redis / object storage.
-    """
-    logger.info("Starting recommendation model training")
-    # 1. Load interaction matrix from DB
-    # 2. Fit sklearn / PyTorch model
-    # 3. Save model to Redis / S3
-    # 4. Invalidate cached recommendations
-    return {"status": "trained"}
+        logger.exception("Recommendation model training failed")
+        countdown = min(3600, 60 * (2**self.request.retries))
+        raise self.retry(exc=exc, countdown=countdown)
 
 
 @celery_app.task(name="app.workers.tasks.check_low_inventory")
-def check_low_inventory() -> dict:
-    """Alert vendors when stock falls below reorder_point."""
-    logger.info("Checking low inventory levels")
-    # Query inventory WHERE quantity_available <= reorder_point
-    # Send alerts to vendors
-    return {"status": "checked"}
+def check_low_inventory() -> dict[str, Any]:
+    """Return a bounded low-stock snapshot for alert integrations."""
+
+    async def execute() -> dict[str, Any]:
+        from app.repositories.inventory_repository import InventoryRepository
+
+        async with _task_session() as db:
+            rows = await InventoryRepository(db).list_low_stock(limit=500)
+            return {
+                "status": "checked",
+                "count": len(rows),
+                "items": [
+                    {
+                        "inventory_id": str(row.id),
+                        "variant_id": str(row.variant_id),
+                        "available": row.quantity_on_hand - row.quantity_reserved,
+                        "reorder_point": row.reorder_point,
+                    }
+                    for row in rows
+                ],
+            }
+
+    return _run(execute())
 
 
 @celery_app.task(name="app.workers.tasks.cleanup_expired_carts")
-def cleanup_expired_carts() -> dict:
-    """Delete guest carts older than 30 days."""
-    logger.info("Cleaning up expired carts")
-    return {"status": "cleaned"}
+def cleanup_expired_carts() -> dict[str, Any]:
+    """Delete carts whose explicit expiration timestamp has passed."""
+
+    async def execute() -> dict[str, Any]:
+        from app.repositories.cart_repository import CartRepository
+
+        async with _task_session() as db:
+            deleted = await CartRepository(db).delete_expired()
+            return {"status": "cleaned", "deleted": deleted}
+
+    return _run(execute())
 
 
 @celery_app.task(
-    name="app.workers.tasks.process_payment_webhook", bind=True, max_retries=5
+    name="app.workers.tasks.send_order_confirmation_email",
+    bind=True,
+    max_retries=3,
 )
-def process_payment_webhook(self, provider: str, event_data: dict) -> dict:
-    """Process asynchronous payment webhook events (Stripe, PayPal, etc.)."""
-    try:
-        logger.info("Processing %s webhook", provider)
-        # Verify signature, update payment status, trigger fulfillment
-        return {"status": "processed", "provider": provider}
-    except Exception as exc:
-        raise self.retry(exc=exc, countdown=2**self.request.retries * 10)
+def send_order_confirmation_email(self, order_id: str) -> dict[str, str]:
+    """Integration boundary for the future email provider."""
+    del self
+    logger.warning("Order email provider is not configured for order %s", order_id)
+    return {
+        "status": "skipped",
+        "reason": "email_provider_not_configured",
+        "order_id": order_id,
+    }
+
+
+@celery_app.task(
+    name="app.workers.tasks.send_welcome_email",
+    bind=True,
+    max_retries=3,
+)
+def send_welcome_email(self, user_id: str) -> dict[str, str]:
+    """Integration boundary for the future email provider."""
+    del self
+    logger.warning("Welcome email provider is not configured for user %s", user_id)
+    return {
+        "status": "skipped",
+        "reason": "email_provider_not_configured",
+        "user_id": user_id,
+    }
+
+
+@celery_app.task(name="app.workers.tasks.track_purchase_event")
+def track_purchase_event(order_id: str) -> dict[str, str]:
+    """Reserved hook; purchase events should be emitted transactionally at checkout."""
+    return {
+        "status": "skipped",
+        "reason": "purchase_events_are_recorded_by_checkout_flow",
+        "order_id": order_id,
+    }
+
+
+@celery_app.task(
+    name="app.workers.tasks.process_payment_webhook",
+    bind=True,
+    max_retries=5,
+)
+def process_payment_webhook(
+    self,
+    provider: str,
+    event_data: dict[str, Any],
+) -> dict[str, Any]:
+    """Reserved hook; verified provider webhooks are handled by the API service."""
+    del self, event_data
+    return {
+        "status": "skipped",
+        "reason": "webhook_is_processed_by_provider_endpoint",
+        "provider": provider,
+    }

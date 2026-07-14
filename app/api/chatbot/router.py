@@ -1,248 +1,106 @@
-"""
-Customer Support Chatbot API.
+"""Persistent chatbot-conversation state endpoints."""
 
-REST endpoints:
-  POST /api/v1/chatbot/message       – send a message, receive a reply
-  GET  /api/v1/chatbot/history       – retrieve conversation history
-  POST /api/v1/chatbot/rate          – rate a conversation
+from uuid import UUID
 
-WebSocket:
-  WS  /api/v1/chatbot/ws/{session_id} – real-time chat channel
-
-Architecture:
-  - Conversations are persisted in the chatbot_conversations table
-  - Each message is appended to the JSONB messages array
-  - The AI backend is pluggable (currently FAQ rules + optional LLM API call)
-  - WebSocket handler streams tokens for a typewriter effect
-"""
-
-from __future__ import annotations
-
-import json
-import logging
-import uuid
-from datetime import UTC, datetime
-from typing import Optional
-
-from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.common import paginated_payload
+from app.api.contracts import ChatMessageRequest, ResolveConversationRequest
 from app.core.database.session import get_db
-from app.models.analytics.chatbot_conversation import ChatbotConversation
-
-logger = logging.getLogger(__name__)
+from app.core.security.dependencies import AdminUser, CurrentUser
+from app.schemas.chatbot import (
+    ChatbotConversationCreateRequest,
+    ChatbotConversationResponse,
+    ChatbotConversationUpdateRequest,
+)
+from app.schemas.common import PaginatedResponse
+from app.services.chatbot_service import ChatbotService
 
 router = APIRouter(prefix="/chatbot", tags=["Chatbot"])
 
 
-# ── Simple FAQ knowledge base ─────────────────────────────────────────────────
-
-FAQ: dict[str, str] = {
-    "return": "You can return any item within 30 days of delivery for a full refund. Visit My Orders → Return Item to start the process.",
-    "shipping": "Standard shipping takes 3-5 business days. Express (1-2 days) is available at checkout.",
-    "track": "Track your order at My Orders → View Tracking. You'll also receive email updates at each stage.",
-    "payment": "We accept Visa, Mastercard, PayPal, ABA Pay, and KHQR for Cambodian customers.",
-    "cancel": "Orders can be cancelled within 1 hour of placement. Go to My Orders → Cancel Order.",
-    "discount": "Use code WELCOME10 for 10% off your first order. Check the Offers page for current promotions.",
-    "contact": "Our support team is available Monday–Friday 8AM–6PM (ICT). Email: support@ecommerce.com",
-}
+@router.post(
+    "/conversations",
+    response_model=ChatbotConversationResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def get_or_create_conversation(
+    payload: ChatbotConversationCreateRequest, db: AsyncSession = Depends(get_db)
+):
+    return await ChatbotService(db).get_or_create(payload)
 
 
-def _generate_reply(message: str) -> str:
-    """
-    Rule-based reply engine for common queries.
-    In production: call an LLM API (OpenAI, Anthropic Claude) with product context.
-    """
-    msg_lower = message.lower()
-    for keyword, reply in FAQ.items():
-        if keyword in msg_lower:
-            return reply
+@router.get("/sessions/{session_id}", response_model=ChatbotConversationResponse)
+async def get_conversation(session_id: str, db: AsyncSession = Depends(get_db)):
+    return await ChatbotService(db).get_by_session(session_id)
 
-    return (
-        "Thanks for reaching out! I'll connect you with a support agent shortly. "
-        "For immediate help, email support@ecommerce.com or call +855-23-000-000."
+
+@router.post(
+    "/sessions/{session_id}/messages", response_model=ChatbotConversationResponse
+)
+async def append_message(
+    session_id: str, payload: ChatMessageRequest, db: AsyncSession = Depends(get_db)
+):
+    return await ChatbotService(db).append_message(
+        session_id,
+        role=payload.role,
+        content=payload.content,
+        metadata=payload.metadata,
     )
 
 
-# ── REST endpoints ────────────────────────────────────────────────────────────
-
-
-@router.post("/message", summary="Send a message and receive a chatbot reply")
-async def send_message(
-    message: str,
-    session_id: Optional[str] = Query(
-        default=None, description="Omit to start a new conversation"
-    ),
-    current_user=Depends(lambda: None),
+@router.patch(
+    "/conversations/{conversation_id}", response_model=ChatbotConversationResponse
+)
+async def update_conversation(
+    conversation_id: UUID,
+    payload: ChatbotConversationUpdateRequest,
+    current_user: AdminUser,
     db: AsyncSession = Depends(get_db),
-) -> dict:
-    """
-    Stateless endpoint. Creates a new conversation if session_id is not provided.
-    Persists the full conversation in the DB.
-    """
-    if not session_id:
-        session_id = str(uuid.uuid4())
+):
+    return await ChatbotService(db).update(conversation_id, payload)
 
-    user_id = getattr(current_user, "id", None)
 
-    # Load or create conversation
-    result = await db.execute(
-        select(ChatbotConversation).where(ChatbotConversation.session_id == session_id)
+@router.post(
+    "/conversations/{conversation_id}/resolve",
+    response_model=ChatbotConversationResponse,
+)
+async def resolve_conversation(
+    conversation_id: UUID,
+    payload: ResolveConversationRequest,
+    current_user: AdminUser,
+    db: AsyncSession = Depends(get_db),
+):
+    return await ChatbotService(db).resolve(
+        conversation_id,
+        satisfaction_rating=payload.satisfaction_rating,
     )
-    conversation = result.scalar_one_or_none()
-
-    if not conversation:
-        conversation = ChatbotConversation(
-            session_id=session_id,
-            user_id=user_id,
-            messages=[],
-        )
-        db.add(conversation)
-
-    # Append user message
-    now = datetime.now(UTC).isoformat()
-    conversation.messages = [
-        *conversation.messages,
-        {"role": "user", "content": message, "ts": now},
-    ]
-
-    # Generate reply
-    reply = _generate_reply(message)
-    conversation.messages = [
-        *conversation.messages,
-        {"role": "assistant", "content": reply, "ts": datetime.now(UTC).isoformat()},
-    ]
-
-    db.add(conversation)
-    await db.flush()
-
-    return {
-        "session_id": session_id,
-        "reply": reply,
-        "conversation_id": str(conversation.id),
-    }
 
 
-@router.get("/history", summary="Get conversation history by session ID")
-async def get_history(
-    session_id: str,
+@router.get(
+    "/me/conversations", response_model=PaginatedResponse[ChatbotConversationResponse]
+)
+async def my_conversations(
+    current_user: CurrentUser,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
-) -> dict:
-    result = await db.execute(
-        select(ChatbotConversation).where(ChatbotConversation.session_id == session_id)
+):
+    result = await ChatbotService(db).list_for_user(
+        current_user.id, page=page, page_size=page_size
     )
-    conv = result.scalar_one_or_none()
-    if not conv:
-        return {"session_id": session_id, "messages": []}
-
-    return {
-        "session_id": session_id,
-        "conversation_id": str(conv.id),
-        "messages": conv.messages,
-        "is_resolved": conv.is_resolved,
-    }
+    return paginated_payload(result, ChatbotConversationResponse)
 
 
-@router.post("/rate", summary="Rate a chatbot conversation (1–5 stars)")
-async def rate_conversation(
-    session_id: str,
-    rating: int,
+@router.get(
+    "/unresolved", response_model=PaginatedResponse[ChatbotConversationResponse]
+)
+async def unresolved_conversations(
+    current_user: AdminUser,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
-) -> dict:
-    from app.core.exceptions.http import NotFoundException, ValidationException
-
-    if not 1 <= rating <= 5:
-        raise ValidationException("Rating must be between 1 and 5")
-
-    result = await db.execute(
-        select(ChatbotConversation).where(ChatbotConversation.session_id == session_id)
-    )
-    conv = result.scalar_one_or_none()
-    if not conv:
-        raise NotFoundException("Conversation", session_id)
-
-    conv.satisfaction_rating = rating
-    conv.is_resolved = True
-    db.add(conv)
-    await db.flush()
-
-    return {
-        "session_id": session_id,
-        "rating": rating,
-        "message": "Thank you for your feedback!",
-    }
-
-
-# ── WebSocket handler ─────────────────────────────────────────────────────────
-
-
-class ConnectionManager:
-    """Manages active WebSocket connections (single-server; use Redis pub/sub for multi-node)."""
-
-    def __init__(self) -> None:
-        self._active: dict[str, WebSocket] = {}
-
-    async def connect(self, session_id: str, ws: WebSocket) -> None:
-        await ws.accept()
-        self._active[session_id] = ws
-        logger.info("WebSocket connected: %s", session_id)
-
-    def disconnect(self, session_id: str) -> None:
-        self._active.pop(session_id, None)
-        logger.info("WebSocket disconnected: %s", session_id)
-
-    async def send(self, session_id: str, data: dict) -> None:
-        ws = self._active.get(session_id)
-        if ws:
-            await ws.send_json(data)
-
-
-manager = ConnectionManager()
-
-
-@router.websocket("/ws/{session_id}")
-async def chatbot_ws(
-    session_id: str,
-    websocket: WebSocket,
-    db: AsyncSession = Depends(get_db),
-) -> None:
-    """
-    Real-time chat via WebSocket.
-
-    Protocol (JSON frames):
-      Client → Server: {"type": "message", "content": "..."}
-      Server → Client: {"type": "typing"}
-                       {"type": "reply", "content": "..."}
-                       {"type": "error", "message": "..."}
-    """
-    await manager.connect(session_id, websocket)
-    try:
-        while True:
-            raw = await websocket.receive_text()
-            try:
-                frame = json.loads(raw)
-            except json.JSONDecodeError:
-                await manager.send(
-                    session_id, {"type": "error", "message": "Invalid JSON"}
-                )
-                continue
-
-            if frame.get("type") != "message":
-                continue
-
-            user_message = frame.get("content", "").strip()
-            if not user_message:
-                continue
-
-            # Signal typing indicator
-            await manager.send(session_id, {"type": "typing"})
-
-            # Generate and send reply
-            reply = _generate_reply(user_message)
-            await manager.send(session_id, {"type": "reply", "content": reply})
-
-            # TODO: Persist messages to DB asynchronously
-
-    except WebSocketDisconnect:
-        manager.disconnect(session_id)
+):
+    result = await ChatbotService(db).list_unresolved(page=page, page_size=page_size)
+    return paginated_payload(result, ChatbotConversationResponse)
