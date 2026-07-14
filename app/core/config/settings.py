@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from functools import lru_cache
 import json
+from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
@@ -43,7 +43,7 @@ class Settings(BaseSettings):
     )
 
     # Application
-    APP_NAME: str = "Smart E-Commerce Platform"
+    APP_NAME: str = "PhsarKhmer Smart E-Commerce Platform"
     APP_VERSION: str = "1.0.0"
     APP_ENV: Literal["development", "test", "staging", "production"] = "development"
     DEBUG: bool = False

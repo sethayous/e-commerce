@@ -151,7 +151,7 @@ async def test_search(query: str = "laptop") -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Elasticsearch management for Smart E-Commerce"
+        description="Elasticsearch management for PhsarKhmerSmart E-Commerce"
     )
     parser.add_argument("--init", action="store_true", help="Create the products index")
     parser.add_argument(

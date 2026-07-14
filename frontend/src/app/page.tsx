@@ -7,7 +7,7 @@ import { HeroSection } from "@/src/components/features/hero-section";
 import { RecommendationStrip } from "@/src/components/features/recommendation-strip";
 
 export const metadata: Metadata = {
-  title: "Smart E-Commerce – AI-Powered Shopping",
+  title: "PhsarKhmer Smart E-Commerce – AI-Powered Shopping",
 };
 
 export const revalidate = 60;

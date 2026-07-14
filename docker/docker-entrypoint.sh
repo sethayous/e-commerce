@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-echo "Starting Smart E-Commerce API (${APP_ENV:-development})"
+echo "Starting PhsarKhmer Smart E-Commerce API (${APP_ENV:-development})"
 
 wait_for_postgres() {
   python - <<'PY'

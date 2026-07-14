@@ -10,8 +10,8 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: {
-    template: "%s | Smart E-Commerce",
-    default: "Smart E-Commerce – AI-Powered Shopping",
+    template: "%s | PhsarKhmer Smart E-Commerce",
+    default: "PhsarKhmer Smart E-Commerce",
   },
   description: "Discover curated products with AI-powered recommendations.",
 };
