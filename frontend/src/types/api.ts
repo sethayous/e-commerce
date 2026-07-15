@@ -77,6 +77,8 @@ export interface ProductListParams {
 
 // Cart and checkout
 export type CartItemRequest = Schema["CartItemRequest"];
+export type CartProductSummary = Schema["CartProductSummary"];
+export type CartVariantSummary = Schema["CartVariantSummary"];
 export type CartItem = Omit<Schema["CartItemResponse"], "total_price"> & {
   total_price: string;
 };

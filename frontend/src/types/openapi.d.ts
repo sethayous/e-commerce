@@ -1661,6 +1661,7 @@ export interface components {
              * Format: uuid
              */
             variant_id: string;
+            variant: components["schemas"]["CartVariantSummary"];
             /** Quantity */
             quantity: number;
             /** Unit Price */
@@ -1670,6 +1671,50 @@ export interface components {
              * @default 0.00
              */
             total_price: string;
+        };
+        /** CartProductImageResponse */
+        CartProductImageResponse: {
+            /** Url */
+            url: string;
+            /** Alt Text */
+            alt_text?: string | null;
+            /**
+             * Sort Order
+             * @default 0
+             */
+            sort_order: number;
+            /**
+             * Is Primary
+             * @default false
+             */
+            is_primary: boolean;
+        };
+        /** CartProductSummary */
+        CartProductSummary: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+            /** Primary Image */
+            primary_image: string | null;
+        };
+        /** CartVariantSummary */
+        CartVariantSummary: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Sku */
+            sku: string;
+            product: components["schemas"]["CartProductSummary"];
         };
         /** CartQuantityRequest */
         CartQuantityRequest: {
