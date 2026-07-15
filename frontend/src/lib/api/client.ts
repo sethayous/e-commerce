@@ -1,8 +1,7 @@
 /** Shared HTTP client for both browser and Next.js server components. */
 
-const SERVER_API_URL = process.env.API_URL ?? "http://api:8000/api/v1";
-const BROWSER_API_URL =
-  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1";
+const SERVER_API_URL = process.env.API_URL ?? "http://localhost:8000/api/v1";
+const BROWSER_API_URL = process.env.NEXT_PUBLIC_API_URL ?? "/api";
 
 const ACCESS_KEY = "access_token";
 const REFRESH_KEY = "refresh_token";
@@ -14,7 +13,6 @@ let refreshPromise: Promise<string> | null = null;
 export function getApiBaseUrl(): string {
   return typeof window === "undefined" ? SERVER_API_URL : BROWSER_API_URL;
 }
-
 
 export function resolveMediaUrl(value: string | null | undefined): string {
   if (!value) return "/placeholder-product.png";

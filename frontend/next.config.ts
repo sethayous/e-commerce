@@ -1,5 +1,8 @@
 import type { NextConfig } from "next";
 
+const serverApiUrl = process.env.API_URL ?? "http://localhost:8000/api/v1";
+const backendOrigin = new URL(serverApiUrl).origin;
+
 const nextConfig: NextConfig = {
   output: "standalone",
   // typedRoutes removed — requires explicit route type declarations
@@ -26,7 +29,11 @@ const nextConfig: NextConfig = {
     return [
       {
         source: "/api/:path*",
-        destination: `${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1"}/:path*`,
+        destination: `${serverApiUrl}/:path*`,
+      },
+      {
+        source: "/static/:path*",
+        destination: `${backendOrigin}/static/:path*`,
       },
     ];
   },

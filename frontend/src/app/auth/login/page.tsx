@@ -29,7 +29,12 @@ export default function LoginPage() {
     try {
       await login(data);
       toast.success("Welcome back!");
-      router.push("/");
+      const requestedPath = new URLSearchParams(window.location.search).get("next");
+      const safePath =
+        requestedPath?.startsWith("/") && !requestedPath.startsWith("//")
+          ? requestedPath
+          : "/";
+      router.push(safePath);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Login failed");
     }

@@ -106,6 +106,12 @@ class PaymentProcessRequest(BaseModel):
     payment_method_token: str | None = Field(default=None, max_length=500)
 
 
+class PaymentCompletionRequest(BaseModel):
+    order_id: UUID
+    provider: PaymentProvider
+    provider_payment_id: str | None = Field(default=None, max_length=500)
+
+
 class RefundPaymentRequest(BaseModel):
     amount: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=2)
 

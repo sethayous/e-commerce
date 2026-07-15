@@ -272,7 +272,7 @@ class CartService:
         )
         if cart is None:
             return await self.get_or_create_cart(user_id)
-        await self._carts.clear_items(cart.id)
+        await self._carts.clear_items(cart)
         await self._carts.update(
             cart,
             coupon_id=None,

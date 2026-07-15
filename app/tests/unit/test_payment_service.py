@@ -1,257 +1,302 @@
-"""
-Unit tests for the payment gateway abstraction layer.
-
-Tests the gateway factory, Stripe error mapping, and PaymentService orchestration.
-Stripe API calls are fully mocked — no real network requests.
-"""
+"""Unit tests for hosted payment gateway adapters."""
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
+import json
 import uuid
 from decimal import Decimal
-from unittest.mock import AsyncMock, MagicMock, patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from pydantic import SecretStr
 
+from app.core.config.settings import settings
 from app.core.exceptions.http import PaymentException
+from app.models.enums.payment import PaymentProvider, PaymentStatus
 from app.services.payment_service import (
     ABAPayWayGateway,
+    CashOnDeliveryGateway,
     ChargeRequest,
-    ChargeResult,
+    CompletionRequest,
     PayPalGateway,
     RefundRequest,
     StripeGateway,
     get_gateway,
 )
-from app.models import PaymentProvider
 
 
-# ── Fixtures ──────────────────────────────────────────────────────────────────
+@pytest.fixture(autouse=True)
+def payment_settings(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(settings, "STRIPE_SECRET_KEY", SecretStr("sk_test_phsarkhmer"))
+    monkeypatch.setattr(settings, "STRIPE_WEBHOOK_SECRET", SecretStr("whsec_test"))
+    monkeypatch.setattr(settings, "PAYPAL_CLIENT_ID", "paypal-client")
+    monkeypatch.setattr(settings, "PAYPAL_CLIENT_SECRET", SecretStr("paypal-secret"))
+    monkeypatch.setattr(settings, "PAYPAL_MODE", "sandbox")
+    monkeypatch.setattr(settings, "ABA_PAYWAY_API_KEY", SecretStr("aba-secret"))
+    monkeypatch.setattr(settings, "ABA_PAYWAY_MERCHANT_ID", "ec000001")
+    monkeypatch.setattr(settings, "ABA_PAYWAY_MODE", "sandbox")
+    monkeypatch.setattr(settings, "ABA_PAYWAY_BASE_URL", "")
+    monkeypatch.setattr(settings, "FRONTEND_URL", "http://localhost:3000")
+    monkeypatch.setattr(settings, "BACKEND_URL", "http://localhost:8000")
+
 
 @pytest.fixture
-def charge_request():
+def charge_request() -> ChargeRequest:
     return ChargeRequest(
         order_id=uuid.uuid4(),
         amount=Decimal("99.99"),
         currency="USD",
-        description="Order EC-20250101-ABC123",
-        customer_email="customer@test.com",
-        payment_method_token="pm_test_visa",
+        description="PhsarKhmer order PK-1001",
+        customer_email="customer@example.com",
+        metadata={
+            "order_number": "PK-1001",
+            "shipping_address": {
+                "full_name": "Sok Dara",
+                "phone": "012345678",
+                "address_line1": "Phnom Penh",
+                "city": "Phnom Penh",
+                "country": "KH",
+                "postal_code": "12000",
+            },
+            "items": [{"name": "Khmer Product", "quantity": 1, "price": 99.99}],
+        },
     )
 
-
-@pytest.fixture
-def refund_request():
-    return RefundRequest(
-        provider_payment_id="pi_test_abc123",
-        amount=Decimal("49.99"),
-        reason="requested_by_customer",
-    )
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-# Gateway factory
-# ══════════════════════════════════════════════════════════════════════════════
 
 class TestGatewayFactory:
-    def test_get_stripe_gateway(self):
-        gateway = get_gateway(PaymentProvider.STRIPE)
-        assert isinstance(gateway, StripeGateway)
+    def test_supported_gateways(self):
+        assert isinstance(get_gateway(PaymentProvider.STRIPE), StripeGateway)
+        assert isinstance(get_gateway(PaymentProvider.PAYPAL), PayPalGateway)
+        assert isinstance(get_gateway(PaymentProvider.ABA_PAYWAY), ABAPayWayGateway)
+        assert isinstance(get_gateway(PaymentProvider.COD), CashOnDeliveryGateway)
 
-    def test_get_paypal_gateway(self):
-        gateway = get_gateway(PaymentProvider.PAYPAL)
-        assert isinstance(gateway, PayPalGateway)
-
-    def test_get_aba_payway_gateway(self):
-        gateway = get_gateway(PaymentProvider.ABA_PAYWAY)
-        assert isinstance(gateway, ABAPayWayGateway)
-
-    def test_unknown_provider_raises_payment_exception(self):
-        with pytest.raises(PaymentException) as exc_info:
+    def test_unknown_provider(self):
+        with pytest.raises(PaymentException, match="Unsupported payment provider"):
             get_gateway("bitcoin")
-        assert "Unsupported payment provider" in str(exc_info.value.detail["message"])
-        assert "bitcoin" in str(exc_info.value.detail["message"])
 
-    def test_all_supported_providers_are_registered(self):
-        for provider in [PaymentProvider.STRIPE, PaymentProvider.PAYPAL, PaymentProvider.ABA_PAYWAY]:
-            gateway = get_gateway(provider)
-            assert gateway is not None
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-# Stripe gateway
-# ══════════════════════════════════════════════════════════════════════════════
 
 class TestStripeGateway:
-    @patch("app.services.payment_service.stripe.PaymentIntent")
     @pytest.mark.asyncio
-    async def test_successful_charge(self, mock_intent_cls, charge_request):
-        """A succeeded PaymentIntent should return ChargeResult with success=True."""
-        mock_intent = MagicMock()
-        mock_intent.id = "pi_test_success"
-        mock_intent.status = "succeeded"
-        mock_intent.amount = 9999          # cents
-        mock_intent.currency = "usd"
-        mock_intent_cls.create.return_value = mock_intent
-
-        gateway = StripeGateway()
-        result = await gateway.charge(charge_request)
-
-        assert result.success is True
-        assert result.provider_payment_id == "pi_test_success"
-        assert result.amount_charged == Decimal("99.99")
-        assert result.currency == "USD"
-
-    @patch("app.services.payment_service.stripe.PaymentIntent")
-    @pytest.mark.asyncio
-    async def test_failed_charge_status(self, mock_intent_cls, charge_request):
-        """A payment_failed status should return ChargeResult with success=False."""
-        mock_intent = MagicMock()
-        mock_intent.id = "pi_test_failed"
-        mock_intent.status = "payment_failed"
-        mock_intent.amount = 9999
-        mock_intent.currency = "usd"
-        mock_intent_cls.create.return_value = mock_intent
-
-        gateway = StripeGateway()
-        result = await gateway.charge(charge_request)
-
-        assert result.success is False
-
-    @patch("app.services.payment_service.stripe.PaymentIntent")
-    @pytest.mark.asyncio
-    async def test_card_declined_raises_payment_exception(self, mock_intent_cls, charge_request):
-        """stripe.CardError should be converted to PaymentException."""
-        import stripe as stripe_module
-
-        card_error = stripe_module.CardError(
-            message="Your card was declined.",
-            param="card",
-            code="card_declined",
-            http_body="{}",
-            http_status=402,
-            json_body={"error": {"code": "card_declined"}},
+    async def test_creates_hosted_checkout_session(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        charge_request: ChargeRequest,
+    ):
+        create = MagicMock(
+            return_value=SimpleNamespace(
+                id="cs_test_123",
+                url="https://checkout.stripe.com/c/pay/cs_test_123",
+                status="open",
+            )
         )
-        mock_intent_cls.create.side_effect = card_error
+        monkeypatch.setattr(
+            "app.services.payment_service.stripe.checkout.Session.create", create
+        )
 
-        gateway = StripeGateway()
-        with pytest.raises(PaymentException) as exc_info:
-            await gateway.charge(charge_request)
-        assert "declined" in exc_info.value.detail["message"].lower()
+        result = await StripeGateway().charge(charge_request)
 
-    @patch("app.services.payment_service.stripe.Refund")
+        assert result.payment_status == PaymentStatus.PENDING
+        assert result.provider_payment_id == "cs_test_123"
+        assert result.action.type == "redirect"
+        assert result.action.url == "https://checkout.stripe.com/c/pay/cs_test_123"
+        success_url = create.call_args.kwargs["success_url"]
+        assert "{CHECKOUT_SESSION_ID}" in success_url
+        assert "%7BCHECKOUT_SESSION_ID%7D" not in success_url
+
     @pytest.mark.asyncio
-    async def test_partial_refund(self, mock_refund_cls, refund_request):
-        """Partial refunds should return the refunded amount."""
-        mock_refund = MagicMock()
-        mock_refund.id = "re_test_partial"
-        mock_refund.status = "succeeded"
-        mock_refund.amount = 4999     # $49.99 in cents
-        mock_refund.currency = "usd"
-        mock_refund_cls.create.return_value = mock_refund
+    async def test_completes_paid_checkout_session(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        charge_request: ChargeRequest,
+    ):
+        session = SimpleNamespace(
+            id="cs_test_123",
+            metadata={"order_id": str(charge_request.order_id)},
+            client_reference_id=str(charge_request.order_id),
+            amount_total=9999,
+            currency="usd",
+            payment_status="paid",
+            status="complete",
+            payment_intent="pi_test_123",
+        )
+        retrieve = MagicMock(return_value=session)
+        monkeypatch.setattr(
+            "app.services.payment_service.stripe.checkout.Session.retrieve",
+            retrieve,
+        )
 
-        gateway = StripeGateway()
-        result = await gateway.refund(refund_request)
+        result = await StripeGateway().complete(
+            CompletionRequest(
+                order_id=charge_request.order_id,
+                provider_payment_id="cs_test_123",
+                amount=charge_request.amount,
+                currency="USD",
+            )
+        )
 
         assert result.success is True
+        assert result.confirm_order is True
+        assert result.payment_status == PaymentStatus.SUCCEEDED
+        assert result.raw_response["payment_intent_id"] == "pi_test_123"
+
+    @pytest.mark.asyncio
+    async def test_refund_resolves_checkout_session_to_payment_intent(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        monkeypatch.setattr(
+            "app.services.payment_service.stripe.checkout.Session.retrieve",
+            MagicMock(return_value=SimpleNamespace(payment_intent="pi_test_123")),
+        )
+        create_refund = MagicMock(
+            return_value=SimpleNamespace(
+                id="re_test_123",
+                status="succeeded",
+                amount=4999,
+                currency="usd",
+            )
+        )
+        monkeypatch.setattr(
+            "app.services.payment_service.stripe.Refund.create", create_refund
+        )
+
+        result = await StripeGateway().refund(
+            RefundRequest(provider_payment_id="cs_test_123", amount=Decimal("49.99"))
+        )
+
+        assert result.payment_status == PaymentStatus.REFUNDED
         assert result.amount_charged == Decimal("49.99")
+        assert create_refund.call_args.kwargs["payment_intent"] == "pi_test_123"
 
-    @patch("app.services.payment_service.stripe.Refund")
-    @pytest.mark.asyncio
-    async def test_full_refund_no_amount(self, mock_refund_cls):
-        """Refund with amount=None should be treated as a full refund."""
-        mock_refund = MagicMock()
-        mock_refund.id = "re_test_full"
-        mock_refund.status = "succeeded"
-        mock_refund.amount = 9999
-        mock_refund.currency = "usd"
-        mock_refund_cls.create.return_value = mock_refund
-
-        gateway = StripeGateway()
-        result = await gateway.refund(
-            RefundRequest(provider_payment_id="pi_test_abc", amount=None)
-        )
-
-        assert result.success is True
-        # Verify no 'amount' key was sent (full refund)
-        call_kwargs = mock_refund_cls.create.call_args.kwargs
-        assert "amount" not in call_kwargs
-
-    @patch("app.services.payment_service.stripe.Webhook")
-    def test_valid_webhook_signature(self, mock_webhook_cls):
-        """Valid webhook should be parsed without raising."""
-        mock_event = {"type": "payment_intent.succeeded", "id": "evt_test_123"}
-        mock_webhook_cls.construct_event.return_value = mock_event
-
-        gateway = StripeGateway()
-        # Using asyncio.run since we're in a sync test
-        import asyncio
-        result = asyncio.run(gateway.verify_webhook(b'{"payload": true}', "stripe_sig_abc"))
-        assert result["type"] == "payment_intent.succeeded"
-
-    @patch("app.services.payment_service.stripe.Webhook")
-    def test_invalid_webhook_signature_raises(self, mock_webhook_cls):
-        """Invalid signature should raise PaymentException."""
-        import stripe as stripe_module
-        mock_webhook_cls.construct_event.side_effect = stripe_module.SignatureVerificationError(
-            "Invalid signature", "bad_sig"
-        )
-        gateway = StripeGateway()
-        import asyncio
-        with pytest.raises(PaymentException) as exc_info:
-            asyncio.run(gateway.verify_webhook(b"payload", "bad_sig"))
-        assert "signature" in exc_info.value.detail["message"].lower()
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-# Stub gateways (not yet implemented)
-# ══════════════════════════════════════════════════════════════════════════════
 
 class TestPayPalGateway:
     @pytest.mark.asyncio
-    async def test_charge_raises_not_implemented(self, charge_request):
+    async def test_creates_paypal_order(self, charge_request: ChargeRequest):
         gateway = PayPalGateway()
-        with pytest.raises(NotImplementedError):
-            await gateway.charge(charge_request)
+        gateway._authorized_request = AsyncMock(  # type: ignore[method-assign]
+            return_value={
+                "id": "5O190127TN364715T",
+                "status": "CREATED",
+                "links": [
+                    {
+                        "rel": "payer-action",
+                        "href": "https://www.sandbox.paypal.com/checkoutnow?token=5O190",
+                    }
+                ],
+            }
+        )
+
+        result = await gateway.charge(charge_request)
+
+        assert result.provider_payment_id == "5O190127TN364715T"
+        assert result.action.type == "redirect"
+        assert "paypal.com" in str(result.action.url)
+        payload = gateway._authorized_request.call_args.kwargs["json_body"]  # type: ignore[attr-defined]
+        assert payload["purchase_units"][0]["custom_id"] == str(charge_request.order_id)
+        assert payload["purchase_units"][0]["amount"]["value"] == "99.99"
 
     @pytest.mark.asyncio
-    async def test_refund_raises_not_implemented(self, refund_request):
+    async def test_captures_approved_paypal_order(self, charge_request: ChargeRequest):
         gateway = PayPalGateway()
-        with pytest.raises(NotImplementedError):
-            await gateway.refund(refund_request)
+        gateway._authorized_request = AsyncMock(  # type: ignore[method-assign]
+            side_effect=[
+                {
+                    "id": "PAYPAL-ORDER-1",
+                    "status": "APPROVED",
+                    "purchase_units": [{"custom_id": str(charge_request.order_id)}],
+                },
+                {
+                    "id": "PAYPAL-ORDER-1",
+                    "status": "COMPLETED",
+                    "purchase_units": [
+                        {
+                            "custom_id": str(charge_request.order_id),
+                            "payments": {
+                                "captures": [
+                                    {
+                                        "id": "CAPTURE-1",
+                                        "amount": {
+                                            "value": "99.99",
+                                            "currency_code": "USD",
+                                        },
+                                    }
+                                ]
+                            },
+                        }
+                    ],
+                },
+            ]
+        )
+
+        result = await gateway.complete(
+            CompletionRequest(
+                order_id=charge_request.order_id,
+                provider_payment_id="PAYPAL-ORDER-1",
+                amount=charge_request.amount,
+                currency="USD",
+            )
+        )
+
+        assert result.payment_status == PaymentStatus.SUCCEEDED
+        assert result.confirm_order is True
+        assert result.raw_response["paypal_capture_id"] == "CAPTURE-1"
 
 
 class TestABAPayWayGateway:
     @pytest.mark.asyncio
-    async def test_charge_raises_not_implemented(self, charge_request):
-        gateway = ABAPayWayGateway()
-        with pytest.raises(NotImplementedError):
-            await gateway.charge(charge_request)
+    async def test_creates_signed_hosted_form(self, charge_request: ChargeRequest):
+        result = await ABAPayWayGateway().charge(charge_request)
+
+        assert result.action.type == "form"
+        assert result.action.method == "POST"
+        assert result.action.url and result.action.url.endswith(
+            "/api/payment-gateway/v1/payments/purchase"
+        )
+        assert result.action.fields is not None
+        assert result.action.fields["merchant_id"] == "ec000001"
+        assert result.action.fields["amount"] == "99.99"
+        assert result.action.fields["currency"] == "USD"
+        assert result.action.fields["hash"]
+
+    @pytest.mark.asyncio
+    async def test_verifies_callback_signature(self):
+        body = {"tran_id": "12345", "status": "0", "return_params": "order-id"}
+        concatenated = "".join(str(body[key]) for key in sorted(body))
+        signature = base64.b64encode(
+            hmac.new(
+                b"aba-secret",
+                concatenated.encode("utf-8"),
+                hashlib.sha512,
+            ).digest()
+        ).decode("ascii")
+
+        event = await ABAPayWayGateway().verify_webhook(
+            json.dumps(body).encode("utf-8"),
+            signature,
+        )
+        assert event == body
 
 
-# ══════════════════════════════════════════════════════════════════════════════
-# ChargeRequest value object
-# ══════════════════════════════════════════════════════════════════════════════
+class TestCashOnDeliveryGateway:
+    @pytest.mark.asyncio
+    async def test_cod_confirms_order_without_online_redirect(
+        self,
+        charge_request: ChargeRequest,
+    ):
+        result = await CashOnDeliveryGateway().charge(charge_request)
+
+        assert result.success is True
+        assert result.confirm_order is True
+        assert result.payment_status == PaymentStatus.PENDING
+        assert result.action.type == "none"
+        assert result.provider_payment_id.startswith("cod_")
+
 
 class TestChargeRequest:
-    def test_charge_request_is_immutable(self):
-        req = ChargeRequest(
-            order_id=uuid.uuid4(),
-            amount=Decimal("50.00"),
-            currency="USD",
-            description="Test",
-            customer_email="t@t.com",
-        )
+    def test_is_immutable(self, charge_request: ChargeRequest):
         with pytest.raises((AttributeError, TypeError)):
-            req.amount = Decimal("100.00")   # type: ignore
-
-    def test_charge_request_with_optional_token(self):
-        req = ChargeRequest(
-            order_id=uuid.uuid4(),
-            amount=Decimal("25.00"),
-            currency="KHR",
-            description="KHQR Test",
-            customer_email="kh@test.com",
-        )
-        assert req.payment_method_token is None
-        assert req.metadata == {}
+            charge_request.amount = Decimal("1.00")  # type: ignore[misc]

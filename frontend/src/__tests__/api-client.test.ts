@@ -96,7 +96,7 @@ describe("API client", () => {
     const { resolveMediaUrl } = await import("@/src/lib/api-client");
 
     expect(resolveMediaUrl("/static/products/item.jpg")).toBe(
-      "http://localhost:8000/static/products/item.jpg",
+      "http://localhost:3000/static/products/item.jpg",
     );
     expect(resolveMediaUrl("https://cdn.example.com/item.jpg")).toBe(
       "https://cdn.example.com/item.jpg",

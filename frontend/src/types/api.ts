@@ -113,7 +113,31 @@ export type OrderResponse = Omit<
   shipping_address: ShippingAddress;
 };
 export type Payment = Schema["PaymentResponse"];
-export type PaymentProcessRequest = Schema["PaymentProcessRequest"];
+
+export interface PaymentProcessRequest {
+  order_id: string;
+  provider: PaymentProvider;
+  payment_method_token?: string;
+}
+
+export interface PaymentCompletionRequest {
+  order_id: string;
+  provider: PaymentProvider;
+  provider_payment_id?: string;
+}
+
+export interface PaymentAction {
+  type: "none" | "redirect" | "form";
+  url?: string | null;
+  method: "GET" | "POST";
+  fields?: Record<string, string> | null;
+}
+
+export interface PaymentInitiationResponse {
+  payment: Payment;
+  action: PaymentAction;
+}
+
 export type Shipment = Schema["ShipmentResponse"];
 
 // Reviews, recommendations and behavior analytics

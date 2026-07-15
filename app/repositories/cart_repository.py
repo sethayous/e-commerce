@@ -115,12 +115,22 @@ class CartRepository(BaseRepository[Cart]):
         await self._db.delete(item)
         await self._db.flush()
 
-    async def clear_items(self, cart_id: UUID) -> int:
-        result = await self._db.execute(
-            delete(CartItem).where(CartItem.cart_id == cart_id)
-        )
+    async def clear_items(self, cart: Cart) -> int:
+        """Remove every item from a loaded cart through its ORM relationship.
+
+        A bulk DELETE leaves ``cart.items`` containing instances that SQLAlchemy
+        has marked as deleted. Re-adding or updating that Cart then cascades over
+        those deleted children and raises ``InvalidRequestError``. Clearing the
+        loaded relationship lets the configured delete-orphan cascade keep the
+        database and the in-memory aggregate in sync.
+        """
+        if "items" not in cart.__dict__:
+            await self._db.refresh(cart, attribute_names=["items"])
+
+        removed_count = len(cart.items)
+        cart.items.clear()
         await self._db.flush()
-        return int(cast(CursorResult[Any], result).rowcount or 0)
+        return removed_count
 
     async def delete_expired(self, *, now: datetime | None = None) -> int:
         current_time = now or datetime.now(timezone.utc)

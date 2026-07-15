@@ -84,6 +84,24 @@ class OrderService:
         shipping = self._calculate_shipping(line_items, payload.shipping_address)
         total = money(taxable + tax + shipping)
 
+        order_items = [
+            OrderItem(
+                product_id=item["product_id"],
+                variant_id=item["variant_id"],
+                product_name=item["product_name"],
+                variant_name=item["variant_name"],
+                sku=item["sku"],
+                quantity=item["quantity"],
+                unit_price=item["unit_price"],
+                total_price=item["total_price"],
+            )
+            for item in line_items
+        ]
+
+        # Persist the order and its item snapshots as one ORM aggregate.
+        # Assigning ``order.items`` after the order has already been flushed can
+        # make SQLAlchemy lazy-load the existing collection. In an AsyncSession,
+        # that implicit I/O raises MissingGreenlet.
         order = await self._orders.create(
             order_number=await self._new_order_number(),
             user_id=user_id,
@@ -97,24 +115,9 @@ class OrderService:
             total_amount=total,
             shipping_address=dict(payload.shipping_address),
             notes=payload.notes,
+            items=order_items,
             refresh=False,
         )
-
-        order.items = [
-            OrderItem(
-                order_id=order.id,
-                product_id=item["product_id"],
-                variant_id=item["variant_id"],
-                product_name=item["product_name"],
-                variant_name=item["variant_name"],
-                sku=item["sku"],
-                quantity=item["quantity"],
-                unit_price=item["unit_price"],
-                total_price=item["total_price"],
-            )
-            for item in line_items
-        ]
-        await self._orders.add(order, refresh=False)
 
         if coupon is not None:
             consumed = await self._coupon_repo.increment_usage(coupon.id)
@@ -123,7 +126,7 @@ class OrderService:
                     f"Coupon code '{coupon.code}' became unavailable during checkout"
                 )
 
-        await self._carts.clear_items(cart.id)
+        await self._carts.clear_items(cart)
         await self._carts.update(
             cart,
             coupon_id=None,

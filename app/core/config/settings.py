@@ -132,9 +132,25 @@ class Settings(BaseSettings):
     PAYPAL_MODE: Literal["sandbox", "live"] = "sandbox"
     ABA_PAYWAY_API_KEY: SecretStr = SecretStr("")
     ABA_PAYWAY_MERCHANT_ID: str = ""
+    ABA_PAYWAY_MODE: Literal["sandbox", "live"] = "sandbox"
+    ABA_PAYWAY_BASE_URL: str = ""
 
     FRONTEND_URL: str = "http://localhost:3000"
     BACKEND_URL: str = "http://localhost:8000"
+
+    @property
+    def PAYPAL_API_BASE_URL(self) -> str:
+        if self.PAYPAL_MODE == "live":
+            return "https://api-m.paypal.com"
+        return "https://api-m.sandbox.paypal.com"
+
+    @property
+    def EFFECTIVE_ABA_PAYWAY_BASE_URL(self) -> str:
+        if self.ABA_PAYWAY_BASE_URL.strip():
+            return self.ABA_PAYWAY_BASE_URL.rstrip("/")
+        if self.ABA_PAYWAY_MODE == "live":
+            return "https://checkout.payway.com.kh"
+        return "https://checkout-sandbox.payway.com.kh"
 
     @property
     def ASYNC_DATABASE_URL(self) -> str:

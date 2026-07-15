@@ -1,33 +1,64 @@
-"""Payment processing, refunds, and verified provider webhooks."""
+"""Payment initialization, completion, refunds, and provider webhooks."""
 
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.contracts import PaymentProcessRequest, RefundPaymentRequest
+from app.api.contracts import (
+    PaymentCompletionRequest,
+    PaymentProcessRequest,
+    RefundPaymentRequest,
+)
 from app.core.database.session import get_db
 from app.core.exceptions.http import NotFoundException
 from app.core.security.dependencies import AdminUser, CurrentUser
-from app.schemas.payment import PaymentResponse
+from app.schemas.payment import (
+    PaymentActionResponse,
+    PaymentInitiationResponse,
+    PaymentResponse,
+)
 from app.services.order_service import OrderService
 from app.services.payment_service import PaymentService
 
 router = APIRouter(prefix="/payments", tags=["Payments"])
 
 
-@router.post("/process", response_model=PaymentResponse)
+@router.post("/process", response_model=PaymentInitiationResponse)
 async def process_payment(
     payload: PaymentProcessRequest,
     current_user: CurrentUser,
     db: AsyncSession = Depends(get_db),
 ):
     order = await OrderService(db).get_order(payload.order_id, user_id=current_user.id)
-    return await PaymentService(db).process_payment(
+    payment, action = await PaymentService(db).process_payment(
         order,
         payload.provider,
         payload.payment_method_token,
         customer_email=current_user.email,
+    )
+    return PaymentInitiationResponse(
+        payment=PaymentResponse.model_validate(payment),
+        action=PaymentActionResponse(
+            type=action.type,
+            url=action.url,
+            method=action.method,
+            fields=action.fields,
+        ),
+    )
+
+
+@router.post("/complete", response_model=PaymentResponse)
+async def complete_payment(
+    payload: PaymentCompletionRequest,
+    current_user: CurrentUser,
+    db: AsyncSession = Depends(get_db),
+):
+    order = await OrderService(db).get_order(payload.order_id, user_id=current_user.id)
+    return await PaymentService(db).complete_payment(
+        order,
+        payload.provider,
+        payload.provider_payment_id,
     )
 
 
@@ -64,4 +95,17 @@ async def stripe_webhook(
         "stripe",
         await request.body(),
         stripe_signature,
+    )
+
+
+@router.post("/webhooks/aba-payway")
+async def aba_payway_webhook(
+    request: Request,
+    payway_signature: str = Header(default="", alias="x-payway-hmac-sha512"),
+    db: AsyncSession = Depends(get_db),
+):
+    return await PaymentService(db).handle_webhook(
+        "aba_payway",
+        await request.body(),
+        payway_signature,
     )

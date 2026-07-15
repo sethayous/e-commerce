@@ -7,12 +7,21 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import toast from "react-hot-toast";
-import { Check, ChevronRight, CreditCard, MapPin, Package } from "lucide-react";
+import {
+  Banknote,
+  Check,
+  ChevronRight,
+  CreditCard,
+  Landmark,
+  MapPin,
+  Package,
+  WalletCards,
+} from "lucide-react";
 import { useCartStore } from "@/src/store/cart-store";
 import { useHasHydrated, useIsAuthenticated } from "@/src/store/auth-store";
 import { api } from "@/src/lib/api-client";
+import type { OrderResponse, PaymentAction } from "@/src/types/api";
 
-// ── Validation schema ─────────────────────────────────────────────────────────
 const checkoutSchema = z.object({
   full_name: z.string().min(2, "Full name is required"),
   address_line1: z.string().min(5, "Address is required"),
@@ -22,35 +31,101 @@ const checkoutSchema = z.object({
   country: z.string().min(2, "Country is required"),
   postal_code: z
     .string()
-    .regex(/^[0-9]{3,10}$/, "Postal code must be numbers only"),
+    .regex(/^[0-9A-Za-z\s-]{2,12}$/, "Enter a valid postal code"),
   phone: z
     .string()
-    .regex(/^[\d\s+()\-]{7,20}$/, "Phone must contain only numbers")
+    .regex(/^[\d\s+()\-]{7,20}$/, "Enter a valid phone number")
     .optional()
     .or(z.literal("")),
   coupon_code: z.string().optional(),
-  notes: z.string().optional(),
-  payment_provider: z.literal("cod"),
+  notes: z.string().max(1000, "Notes are too long").optional(),
+  payment_provider: z.enum(["stripe", "paypal", "aba_payway", "cod"]),
 });
 
 type CheckoutForm = z.infer<typeof checkoutSchema>;
 
-// ── Steps ─────────────────────────────────────────────────────────────────────
 const STEPS = [
   { id: 1, label: "Address", icon: MapPin },
   { id: 2, label: "Payment", icon: CreditCard },
   { id: 3, label: "Review", icon: Package },
 ];
 
+const PAYMENT_METHODS = [
+  {
+    id: "stripe" as const,
+    label: "Stripe",
+    description: "Pay securely by card",
+    icon: CreditCard,
+  },
+  {
+    id: "paypal" as const,
+    label: "PayPal",
+    description: "Use your PayPal account",
+    icon: WalletCards,
+  },
+  {
+    id: "aba_payway" as const,
+    label: "ABA PayWay",
+    description: "ABA PAY, KHQR, or card",
+    icon: Landmark,
+  },
+  {
+    id: "cod" as const,
+    label: "Cash on Delivery",
+    description: "Pay when the order arrives",
+    icon: Banknote,
+  },
+];
+
+function submitProviderForm(action: PaymentAction): void {
+  if (!action.url || !action.fields) {
+    throw new Error("The payment provider form is incomplete.");
+  }
+
+  const form = document.createElement("form");
+  form.method = action.method;
+  form.action = action.url;
+  form.style.display = "none";
+
+  for (const [name, value] of Object.entries(action.fields)) {
+    const input = document.createElement("input");
+    input.type = "hidden";
+    input.name = name;
+    input.value = value;
+    form.appendChild(input);
+  }
+
+  document.body.appendChild(form);
+  form.submit();
+}
+
+async function trackPurchase(order: OrderResponse): Promise<void> {
+  await Promise.allSettled(
+    order.items.map((item) =>
+      api.analytics.track(
+        "purchase",
+        item.product_id,
+        {
+          order_id: order.id,
+          variant_id: item.variant_id,
+          quantity: item.quantity,
+          total_price: item.total_price,
+        },
+        true,
+      ),
+    ),
+  );
+}
+
 export default function CheckoutPage() {
   const [currentStep, setCurrentStep] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const cart = useCartStore((s) => s.cart);
-  const fetchCart = useCartStore((s) => s.fetchCart);
+  const cart = useCartStore((state) => state.cart);
+  const fetchCart = useCartStore((state) => state.fetchCart);
+  const clearCartState = useCartStore((state) => state.clearCartState);
   const isAuthenticated = useIsAuthenticated();
   const hasHydrated = useHasHydrated();
-  const clearCartState = useCartStore((s) => s.clearCartState);
   const router = useRouter();
 
   const {
@@ -58,12 +133,12 @@ export default function CheckoutPage() {
     handleSubmit,
     watch,
     reset,
+    trigger,
     formState: { errors },
   } = useForm<CheckoutForm>({
     resolver: zodResolver(checkoutSchema),
     defaultValues: { payment_provider: "cod", country: "KH" },
   });
-
 
   useEffect(() => {
     if (!hasHydrated) return;
@@ -97,6 +172,7 @@ export default function CheckoutPage() {
 
   const subtotal = Number(cart?.subtotal ?? 0);
   const selectedCountry = watch("country");
+  const selectedPayment = watch("payment_provider");
   const shipping = cart?.items.length
     ? selectedCountry === "US"
       ? 5.99
@@ -106,8 +182,24 @@ export default function CheckoutPage() {
   const estimatedTax = subtotal * (taxRates[selectedCountry] ?? 0);
   const estimatedTotal = subtotal + shipping + estimatedTax;
 
+  async function continueToPayment() {
+    const valid = await trigger([
+      "full_name",
+      "phone",
+      "address_line1",
+      "address_line2",
+      "city",
+      "state",
+      "country",
+      "postal_code",
+    ]);
+    if (valid) setCurrentStep(2);
+  }
+
   async function onSubmit(data: CheckoutForm) {
     setIsSubmitting(true);
+    let createdOrder: OrderResponse | null = null;
+
     try {
       const shippingAddress = {
         full_name: data.full_name,
@@ -120,43 +212,41 @@ export default function CheckoutPage() {
         ...(data.phone ? { phone: data.phone } : {}),
       };
 
-      const order = await api.orders.checkout({
+      createdOrder = await api.orders.checkout({
         shipping_address: shippingAddress,
         coupon_code: data.coupon_code || undefined,
         notes: data.notes || undefined,
         payment_provider: data.payment_provider,
       });
 
-      try {
-        await api.payments.process({
-          order_id: order.id,
-          provider: data.payment_provider,
-        });
-      } catch (paymentError) {
-        await api.orders.cancel(order.id).catch(() => undefined);
-        throw paymentError;
+      const initiation = await api.payments.process({
+        order_id: createdOrder.id,
+        provider: data.payment_provider,
+      });
+
+      if (initiation.action.type === "redirect") {
+        if (!initiation.action.url) {
+          throw new Error("The payment provider did not return a checkout URL.");
+        }
+        clearCartState();
+        window.location.assign(initiation.action.url);
+        return;
       }
 
-      await Promise.allSettled(
-        order.items.map((item) =>
-          api.analytics.track(
-            "purchase",
-            item.product_id,
-            {
-              order_id: order.id,
-              variant_id: item.variant_id,
-              quantity: item.quantity,
-              total_price: item.total_price,
-            },
-            true,
-          ),
-        ),
-      );
+      if (initiation.action.type === "form") {
+        clearCartState();
+        submitProviderForm(initiation.action);
+        return;
+      }
 
+      await trackPurchase(createdOrder);
       clearCartState();
       toast.success("Order placed successfully!");
-      router.push(`/dashboard/orders/${order.id}?success=true`);
+      router.push(`/dashboard/orders/${createdOrder.id}?success=true`);
     } catch (error) {
+      if (createdOrder) {
+        await api.orders.cancel(createdOrder.id).catch(() => undefined);
+      }
       const message =
         error instanceof Error
           ? error.message
@@ -195,14 +285,11 @@ export default function CheckoutPage() {
         Checkout
       </h1>
 
-      {/* ── Step progress ────────────────────────────────────────── */}
       <div className="flex items-center mb-8">
-        {STEPS.map((step, i) => (
-          <div
-            key={step.id}
-            className="flex items-center flex-1 last:flex-none"
-          >
+        {STEPS.map((step, index) => (
+          <div key={step.id} className="flex items-center flex-1 last:flex-none">
             <button
+              type="button"
               onClick={() => step.id < currentStep && setCurrentStep(step.id)}
               className={`flex items-center gap-2 ${step.id < currentStep ? "cursor-pointer" : "cursor-default"}`}
             >
@@ -215,11 +302,7 @@ export default function CheckoutPage() {
                       : "bg-gray-100 dark:bg-gray-800 text-gray-400"
                 }`}
               >
-                {step.id < currentStep ? (
-                  <Check className="w-4 h-4" />
-                ) : (
-                  step.id
-                )}
+                {step.id < currentStep ? <Check className="w-4 h-4" /> : step.id}
               </div>
               <span
                 className={`text-sm font-medium hidden sm:block ${
@@ -231,7 +314,7 @@ export default function CheckoutPage() {
                 {step.label}
               </span>
             </button>
-            {i < STEPS.length - 1 && (
+            {index < STEPS.length - 1 && (
               <div
                 className={`h-px flex-1 mx-3 ${step.id < currentStep ? "bg-green-300" : "bg-gray-200 dark:bg-gray-700"}`}
               />
@@ -242,9 +325,7 @@ export default function CheckoutPage() {
 
       <form onSubmit={handleSubmit(onSubmit)}>
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-          {/* ── Form column ─────────────────────────────────────── */}
           <div className="lg:col-span-2 space-y-6">
-            {/* Step 1: Address */}
             {currentStep === 1 && (
               <div className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-100 dark:border-gray-800 p-6 space-y-4">
                 <h2 className="font-semibold text-lg text-gray-900 dark:text-white flex items-center gap-2">
@@ -252,79 +333,41 @@ export default function CheckoutPage() {
                 </h2>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <FormField
-                    label="Full Name *"
-                    error={errors.full_name?.message}
-                  >
-                    <input
-                      {...register("full_name")}
-                      placeholder="Alice Smith"
-                      className={inputCls}
-                    />
+                  <FormField label="Full Name *" error={errors.full_name?.message}>
+                    <input {...register("full_name")} placeholder="Sok Dara" className={inputCls} />
                   </FormField>
-                  <FormField label="Phone">
-                    <input
-                      {...register("phone")}
-                      placeholder="+1 555 000 0001"
-                      className={inputCls}
-                    />
+                  <FormField label="Phone" error={errors.phone?.message}>
+                    <input {...register("phone")} placeholder="+855 12 345 678" className={inputCls} />
                   </FormField>
-                  <FormField
-                    label="Address Line 1 *"
-                    className="sm:col-span-2"
-                    error={errors.address_line1?.message}
-                  >
-                    <input
-                      {...register("address_line1")}
-                      placeholder="123 Main St"
-                      className={inputCls}
-                    />
+                  <FormField label="Address Line 1 *" className="sm:col-span-2" error={errors.address_line1?.message}>
+                    <input {...register("address_line1")} placeholder="Street and house number" className={inputCls} />
                   </FormField>
                   <FormField label="Address Line 2" className="sm:col-span-2">
-                    <input
-                      {...register("address_line2")}
-                      placeholder="Apt 4B"
-                      className={inputCls}
-                    />
+                    <input {...register("address_line2")} placeholder="Apartment, unit, or landmark" className={inputCls} />
                   </FormField>
                   <FormField label="City *" error={errors.city?.message}>
-                    <input
-                      {...register("city")}
-                      placeholder="New York"
-                      className={inputCls}
-                    />
+                    <input {...register("city")} placeholder="Phnom Penh" className={inputCls} />
                   </FormField>
                   <FormField label="State / Province">
-                    <input
-                      {...register("state")}
-                      placeholder="NY"
-                      className={inputCls}
-                    />
+                    <input {...register("state")} placeholder="Phnom Penh" className={inputCls} />
                   </FormField>
                   <FormField label="Country *" error={errors.country?.message}>
                     <select {...register("country")} className={inputCls}>
-                      <option value="US">United States</option>
                       <option value="KH">Cambodia</option>
+                      <option value="US">United States</option>
                       <option value="GB">United Kingdom</option>
                       <option value="AU">Australia</option>
                       <option value="SG">Singapore</option>
                     </select>
                   </FormField>
-                  <FormField
-                    label="Postal Code *"
-                    error={errors.postal_code?.message}
-                  >
-                    <input
-                      {...register("postal_code")}
-                      placeholder="10001"
-                      className={inputCls}
-                    />
+                  <FormField label="Postal Code *" error={errors.postal_code?.message}>
+                    <input {...register("postal_code")} placeholder="12000" className={inputCls} />
                   </FormField>
                 </div>
 
                 <button
                   type="button"
-                  onClick={() => setCurrentStep(2)}
+                  onClick={() => void continueToPayment()}
                   className="w-full flex items-center justify-center gap-2 bg-brand-500 hover:bg-brand-600 text-white font-semibold py-3 px-6 rounded-xl transition-colors mt-2"
                 >
                   Continue to Payment <ChevronRight className="w-4 h-4" />
@@ -332,53 +375,46 @@ export default function CheckoutPage() {
               </div>
             )}
 
-            {/* Step 2: Payment */}
             {currentStep === 2 && (
               <div className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-100 dark:border-gray-800 p-6 space-y-4">
                 <h2 className="font-semibold text-lg text-gray-900 dark:text-white flex items-center gap-2">
-                  <CreditCard className="w-5 h-5 text-brand-500" /> Payment
-                  Method
+                  <CreditCard className="w-5 h-5 text-brand-500" /> Payment Method
                 </h2>
 
-                <div className="grid grid-cols-2 gap-3">
-                  {PAYMENT_METHODS.map(({ id, label, icon }) => (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {PAYMENT_METHODS.map(({ id, label, description, icon: Icon }) => (
                     <label
                       key={id}
                       className={`flex items-center gap-3 p-4 rounded-xl border cursor-pointer transition-all ${
-                        watch("payment_provider") === id
+                        selectedPayment === id
                           ? "border-brand-500 bg-brand-50 dark:bg-brand-950"
                           : "border-gray-200 dark:border-gray-700 hover:border-gray-300"
                       }`}
                     >
-                      <input
-                        type="radio"
-                        value={id}
-                        {...register("payment_provider")}
-                        className="sr-only"
-                      />
-                      <span className="text-xl">{icon}</span>
-                      <span className="text-sm font-medium text-gray-800 dark:text-gray-200">
-                        {label}
+                      <input type="radio" value={id} {...register("payment_provider")} className="sr-only" />
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white text-brand-600 shadow-sm dark:bg-gray-800">
+                        <Icon className="h-5 w-5" />
+                      </span>
+                      <span>
+                        <span className="block text-sm font-semibold text-gray-900 dark:text-white">{label}</span>
+                        <span className="block text-xs text-gray-500 dark:text-gray-400">{description}</span>
                       </span>
                     </label>
                   ))}
                 </div>
 
+                {selectedPayment !== "cod" && (
+                  <p className="rounded-xl bg-blue-50 px-4 py-3 text-xs text-blue-700 dark:bg-blue-900/20 dark:text-blue-300">
+                    After you place the order, you will continue to the selected provider&apos;s secure checkout page.
+                  </p>
+                )}
+
                 <FormField label="Coupon Code (optional)">
-                  <input
-                    {...register("coupon_code")}
-                    placeholder="WELCOME10"
-                    className={inputCls}
-                  />
+                  <input {...register("coupon_code")} placeholder="WELCOME10" className={inputCls} />
                 </FormField>
 
-                <FormField label="Order Notes (optional)">
-                  <textarea
-                    {...register("notes")}
-                    rows={3}
-                    placeholder="Any special instructions…"
-                    className={`${inputCls} resize-none`}
-                  />
+                <FormField label="Order Notes (optional)" error={errors.notes?.message}>
+                  <textarea {...register("notes")} rows={3} placeholder="Any special instructions…" className={`${inputCls} resize-none`} />
                 </FormField>
 
                 <button
@@ -391,24 +427,22 @@ export default function CheckoutPage() {
               </div>
             )}
 
-            {/* Step 3: Review & Place Order */}
             {currentStep === 3 && (
               <div className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-100 dark:border-gray-800 p-6 space-y-4">
                 <h2 className="font-semibold text-lg text-gray-900 dark:text-white flex items-center gap-2">
-                  <Package className="w-5 h-5 text-brand-500" /> Review Your
-                  Order
+                  <Package className="w-5 h-5 text-brand-500" /> Review Your Order
                 </h2>
                 <div className="space-y-3">
                   {cart.items.map((item) => (
-                    <div key={item.id} className="flex justify-between text-sm">
-                      <span className="text-gray-600 dark:text-gray-400">
-                        Item × {item.quantity}
+                    <div key={item.id} className="flex justify-between gap-4 text-sm">
+                      <span className="min-w-0 text-gray-600 dark:text-gray-400">
+                        <span className="block truncate font-medium text-gray-800 dark:text-gray-200">
+                          {item.variant.product.name}
+                        </span>
+                        <span className="text-xs">{item.variant.name} × {item.quantity}</span>
                       </span>
-                      <span className="font-medium text-gray-900 dark:text-white">
-                        $
-                        {(parseFloat(item.unit_price) * item.quantity).toFixed(
-                          2,
-                        )}
+                      <span className="font-medium text-gray-900 dark:text-white shrink-0">
+                        ${Number(item.total_price).toFixed(2)}
                       </span>
                     </div>
                   ))}
@@ -418,13 +452,10 @@ export default function CheckoutPage() {
                     ["Subtotal", subtotal],
                     ["Estimated shipping", shipping],
                     ["Estimated tax", estimatedTax],
-                  ].map(([label, val]) => (
-                    <div
-                      key={String(label)}
-                      className="flex justify-between text-sm text-gray-600 dark:text-gray-400"
-                    >
+                  ].map(([label, value]) => (
+                    <div key={String(label)} className="flex justify-between text-sm text-gray-600 dark:text-gray-400">
                       <span>{label}</span>
-                      <span>${Number(val).toFixed(2)}</span>
+                      <span>${Number(value).toFixed(2)}</span>
                     </div>
                   ))}
                   <div className="flex justify-between text-base font-bold text-gray-900 dark:text-white pt-1">
@@ -440,29 +471,23 @@ export default function CheckoutPage() {
                   {isSubmitting ? "Processing…" : "Place Order"}
                 </button>
                 <p className="text-xs text-center text-gray-400">
-                  The backend validates coupons and calculates the final tax,
-                  shipping, and total before creating the order. By placing your
-                  order, you agree to our Terms of Service and Privacy Policy.
+                  The backend calculates the final total, reserves inventory, and verifies online payments before confirming the order.
                 </p>
               </div>
             )}
           </div>
 
-          {/* ── Order summary sidebar ────────────────────────────── */}
           <div className="space-y-4">
             <div className="bg-gray-50 dark:bg-gray-900 rounded-2xl border border-gray-100 dark:border-gray-800 p-5">
-              <h3 className="font-semibold text-gray-900 dark:text-white mb-4">
-                Order Summary
-              </h3>
+              <h3 className="font-semibold text-gray-900 dark:text-white mb-4">Order Summary</h3>
               <div className="space-y-3 text-sm">
                 {cart.items.map((item) => (
-                  <div key={item.id} className="flex justify-between">
-                    <span className="text-gray-600 dark:text-gray-400 truncate pr-2">
-                      Item × {item.quantity}
+                  <div key={item.id} className="flex justify-between gap-3">
+                    <span className="text-gray-600 dark:text-gray-400 truncate">
+                      {item.variant.product.name} × {item.quantity}
                     </span>
                     <span className="font-medium text-gray-900 dark:text-white shrink-0">
-                      $
-                      {(parseFloat(item.unit_price) * item.quantity).toFixed(2)}
+                      ${Number(item.total_price).toFixed(2)}
                     </span>
                   </div>
                 ))}
@@ -483,8 +508,8 @@ export default function CheckoutPage() {
               </div>
             </div>
             <div className="text-xs text-gray-400 dark:text-gray-500 text-center space-y-1">
-              <p>🔒 SSL encrypted checkout</p>
-              <p>💵 Cash on Delivery is currently available</p>
+              <p>🔒 Gateway secrets stay on the backend</p>
+              <p>Stripe, PayPal, ABA PayWay, and Cash on Delivery</p>
               <p>Final totals are calculated securely by the backend.</p>
             </div>
           </div>
@@ -496,10 +521,6 @@ export default function CheckoutPage() {
 
 const inputCls =
   "w-full px-4 py-2.5 text-sm rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent transition-all placeholder:text-gray-400";
-
-const PAYMENT_METHODS = [
-  { id: "cod", label: "Cash on Delivery", icon: "💵" },
-];
 
 function FormField({
   label,

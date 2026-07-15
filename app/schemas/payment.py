@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from decimal import Decimal
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -53,3 +54,17 @@ class PaymentResponse(BaseModel):
     gateway_data: dict | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class PaymentActionResponse(BaseModel):
+    """Browser action required after a payment is initiated."""
+
+    type: Literal["none", "redirect", "form"] = "none"
+    url: str | None = None
+    method: Literal["GET", "POST"] = "GET"
+    fields: dict[str, str] | None = None
+
+
+class PaymentInitiationResponse(BaseModel):
+    payment: PaymentResponse
+    action: PaymentActionResponse
