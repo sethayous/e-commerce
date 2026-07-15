@@ -7,7 +7,14 @@ from .auth import (
     RegisterRequest,
     TokenResponse,
 )
-from .cart import CartItemRequest, CartItemResponse, CartResponse
+from .cart import (
+    CartItemRequest,
+    CartItemResponse,
+    CartProductImageResponse,
+    CartProductSummary,
+    CartResponse,
+    CartVariantSummary,
+)
 from .category import CategoryCreateRequest, CategoryResponse, CategoryUpdateRequest
 from .chatbot import (
     ChatbotConversationCreateRequest,
@@ -57,6 +64,9 @@ __all__ = [
     "TokenResponse",
     "UserResponse",
     "CartItemRequest",
+    "CartProductImageResponse",
+    "CartProductSummary",
+    "CartVariantSummary",
     "CartItemResponse",
     "CartResponse",
     "CategoryCreateRequest",

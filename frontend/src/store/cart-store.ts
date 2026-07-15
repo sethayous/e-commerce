@@ -1,17 +1,16 @@
 "use client";
 
 import { create } from "zustand";
-import { api } from "@/src/lib/api";
+import { ApiError, api } from "@/src/lib/api";
 import type { CartResponse } from "@/src/types/api";
-import { ApiError } from "@/src/lib/api/client";
 
 let cartFetchSequence = 0;
+
 interface CartState {
   cart: CartResponse | null;
   isLoading: boolean;
   isOpen: boolean;
   removingItemIds: Set<string>;
-
   fetchCart: () => Promise<void>;
   addItem: (variantId: string, quantity?: number) => Promise<void>;
   updateItem: (itemId: string, quantity: number) => Promise<void>;
@@ -28,16 +27,14 @@ export const useCartStore = create<CartState>()((set, get) => ({
   cart: null,
   isLoading: false,
   isOpen: false,
-  removingItemIds: new Set(),
+  removingItemIds: new Set<string>(),
 
   fetchCart: async () => {
     const sequence = ++cartFetchSequence;
-
     set({ isLoading: true });
 
     try {
       const cart = await api.cart.get();
-
       if (sequence === cartFetchSequence) {
         set({ cart });
       }
@@ -49,7 +46,9 @@ export const useCartStore = create<CartState>()((set, get) => ({
   },
 
   addItem: async (variantId, quantity = 1) => {
+    cartFetchSequence += 1;
     set({ isLoading: true });
+
     try {
       const cart = await api.cart.addItem(variantId, quantity);
       set({ cart, isOpen: true });
@@ -59,24 +58,17 @@ export const useCartStore = create<CartState>()((set, get) => ({
   },
 
   updateItem: async (itemId, quantity) => {
+    cartFetchSequence += 1;
     const cart = await api.cart.updateItem(itemId, quantity);
     set({ cart });
   },
 
   removeItem: async (itemId) => {
+    cartFetchSequence += 1;
+
     const { cart: previous, removingItemIds } = get();
-
-    if (!previous) {
-      return;
-    }
-
-    if (removingItemIds.has(itemId)) {
-      return;
-    }
-
-    if (!previous.items.some((item) => item.id === itemId)) {
-      return;
-    }
+    if (!previous || removingItemIds.has(itemId)) return;
+    if (!previous.items.some((item) => item.id === itemId)) return;
 
     set({
       removingItemIds: new Set([...removingItemIds, itemId]),
@@ -95,12 +87,8 @@ export const useCartStore = create<CartState>()((set, get) => ({
         .catch(() => undefined);
     } catch (error) {
       if (error instanceof ApiError && error.statusCode === 404) {
-        const cart = await api.cart.get().catch(() => null);
-
-        if (cart) {
-          set({ cart });
-        }
-
+        const synchronizedCart = await api.cart.get().catch(() => null);
+        if (synchronizedCart) set({ cart: synchronizedCart });
         return;
       }
 
@@ -114,18 +102,22 @@ export const useCartStore = create<CartState>()((set, get) => ({
   },
 
   applyCoupon: async (code) => {
+    cartFetchSequence += 1;
     const cart = await api.cart.applyCoupon(code);
     set({ cart });
   },
 
   removeCoupon: async () => {
+    cartFetchSequence += 1;
     const cart = await api.cart.removeCoupon();
     set({ cart });
   },
 
   clearCart: async () => {
+    cartFetchSequence += 1;
     const previous = get().cart;
     set({ cart: null });
+
     try {
       await api.cart.clear();
     } catch (error) {
@@ -134,7 +126,10 @@ export const useCartStore = create<CartState>()((set, get) => ({
     }
   },
 
-  clearCartState: () => set({ cart: null, isOpen: false }),
+  clearCartState: () => {
+    cartFetchSequence += 1;
+    set({ cart: null, isOpen: false, removingItemIds: new Set<string>() });
+  },
   openCart: () => set({ isOpen: true }),
   closeCart: () => set({ isOpen: false }),
 }));

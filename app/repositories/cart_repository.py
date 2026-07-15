@@ -14,6 +14,7 @@ from sqlalchemy.orm.interfaces import ORMOption
 
 from app.models.cart.cart import Cart
 from app.models.cart.cart_item import CartItem
+from app.models.catalog.product import Product
 from app.models.catalog.product_variant import ProductVariant
 from app.repositories.base import BaseRepository
 
@@ -23,7 +24,8 @@ def _cart_options() -> list[ORMOption]:
         selectinload(Cart.coupon),
         selectinload(Cart.items)
         .selectinload(CartItem.variant)
-        .selectinload(ProductVariant.product),
+        .selectinload(ProductVariant.product)
+        .selectinload(Product.images),
         selectinload(Cart.items)
         .selectinload(CartItem.variant)
         .selectinload(ProductVariant.inventory),
@@ -92,7 +94,9 @@ class CartRepository(BaseRepository[Cart]):
                 CartItem.variant_id == variant_id,
             )
             .options(
-                selectinload(CartItem.variant).selectinload(ProductVariant.product),
+                selectinload(CartItem.variant)
+                .selectinload(ProductVariant.product)
+                .selectinload(Product.images),
                 selectinload(CartItem.variant).selectinload(ProductVariant.inventory),
             )
         )
