@@ -2,6 +2,7 @@
 import { useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { useAuthStore } from '@/src/store/auth-store'
+import { getRoleHome } from '@/src/lib/auth/role-home'
 
 /**
  * Generic route guard shared by every role-gated dashboard (admin, vendor, ...).
@@ -22,11 +23,11 @@ export function useRoleGuard(allowedRoles: string[]) {
   useEffect(() => {
     if (!hasHydrated) return
     if (!isAuthenticated) {
-      router.push('/auth/login')
+      router.replace('/auth/login')
       return
     }
     if (user && !allowedRoles.includes(user.role)) {
-      router.push('/')
+      router.replace(getRoleHome(user.role))
     }
   }, [hasHydrated, isAuthenticated, user, router, allowedRoles])
 

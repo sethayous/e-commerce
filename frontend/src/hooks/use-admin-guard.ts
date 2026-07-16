@@ -2,6 +2,7 @@
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuthStore } from "@/src/store/auth-store";
+import { getRoleHome } from '@/src/lib/auth/role-home'
 
 const ADMIN_ROLES = ["admin", "super_admin"];
 
@@ -24,11 +25,11 @@ export function useAdminGuard() {
   useEffect(() => {
     if (!hasHydrated) return;
     if (!isAuthenticated) {
-      router.push("/auth/login");
+      router.replace("/auth/login");
       return;
     }
     if (user && !ADMIN_ROLES.includes(user.role)) {
-      router.push("/");
+      router.replace(getRoleHome(user.role));
     }
   }, [hasHydrated, isAuthenticated, user, router]);
 

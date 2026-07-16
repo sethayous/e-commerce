@@ -1,8 +1,8 @@
 """Payment gateway adapters and payment orchestration.
 
-Online providers use hosted checkout so card/account credentials never pass through
-PhsarKhmer. The backend creates and signs provider requests, verifies completion,
-and only then confirms the order and consumes its inventory reservation.
+Online providers use provider-hosted embedded card fields so raw card credentials never
+pass through PhsarKhmer. The backend creates and signs provider requests, verifies
+completion, and only then confirms the order and consumes its inventory reservation.
 """
 
 from __future__ import annotations
@@ -47,10 +47,12 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class PaymentAction:
-    type: Literal["none", "redirect", "form"] = "none"
+    type: Literal["none", "redirect", "form", "embedded", "paypal_card"] = "none"
     url: str | None = None
     method: Literal["GET", "POST"] = "GET"
     fields: dict[str, str] | None = None
+    client_secret: str | None = None
+    client_token: str | None = None
 
 
 @dataclass(frozen=True)
@@ -175,15 +177,10 @@ class StripeGateway(PaymentGateway):
         )
 
     async def charge(self, request: ChargeRequest) -> ChargeResult:
-        success_url = _frontend_result_url(
+        return_url = _frontend_result_url(
             PaymentProvider.STRIPE,
             request.order_id,
             session_id="{CHECKOUT_SESSION_ID}",
-        )
-        cancel_url = _frontend_result_url(
-            PaymentProvider.STRIPE,
-            request.order_id,
-            cancelled="true",
         )
 
         stripe_metadata = {
@@ -194,10 +191,11 @@ class StripeGateway(PaymentGateway):
         def _create_session():
             return stripe.checkout.Session.create(
                 mode="payment",
+                ui_mode="embedded",
                 client_reference_id=str(request.order_id),
                 customer_email=request.customer_email,
-                success_url=success_url,
-                cancel_url=cancel_url,
+                return_url=return_url,
+                payment_method_types=["card"],
                 line_items=[
                     {
                         "price_data": {
@@ -215,16 +213,18 @@ class StripeGateway(PaymentGateway):
         try:
             session = await asyncio.to_thread(_create_session)
         except Exception as exc:
-            logger.exception("Stripe Checkout Session creation failed")
+            logger.exception("Stripe embedded Checkout Session creation failed")
             message = getattr(exc, "user_message", None) or str(exc)
             raise PaymentException(
                 f"Stripe payment initialization failed: {message}"
             ) from exc
 
         session_id = str(session.id)
-        checkout_url = str(session.url or "")
-        if not checkout_url:
-            raise PaymentException("Stripe did not return a checkout URL")
+        client_secret = str(getattr(session, "client_secret", "") or "")
+        if not client_secret:
+            raise PaymentException(
+                "Stripe did not return an embedded checkout client secret"
+            )
 
         return ChargeResult(
             success=True,
@@ -235,8 +235,9 @@ class StripeGateway(PaymentGateway):
             raw_response={
                 "checkout_session_id": session_id,
                 "checkout_status": str(session.status or "open"),
+                "ui_mode": "embedded",
             },
-            action=PaymentAction(type="redirect", url=checkout_url),
+            action=PaymentAction(type="embedded", client_secret=client_secret),
         )
 
     async def complete(self, request: CompletionRequest) -> ChargeResult:
@@ -410,12 +411,15 @@ class PayPalGateway(PaymentGateway):
                 raise PaymentException(f"PayPal request failed: {detail}") from exc
 
     async def charge(self, request: ChargeRequest) -> ChargeResult:
-        return_url = _frontend_result_url(PaymentProvider.PAYPAL, request.order_id)
-        cancel_url = _frontend_result_url(
-            PaymentProvider.PAYPAL,
-            request.order_id,
-            cancelled="true",
+        token_data = await self._authorized_request(
+            "POST",
+            "/v1/identity/generate-token",
+            json_body={},
         )
+        client_token = _require_value(
+            str(token_data.get("client_token", "")), "PayPal client token"
+        )
+
         payload = {
             "intent": "CAPTURE",
             "purchase_units": [
@@ -432,16 +436,6 @@ class PayPalGateway(PaymentGateway):
                     },
                 }
             ],
-            "payment_source": {
-                "paypal": {
-                    "experience_context": {
-                        "user_action": "PAY_NOW",
-                        "shipping_preference": "NO_SHIPPING",
-                        "return_url": return_url,
-                        "cancel_url": cancel_url,
-                    }
-                }
-            },
         }
         data = await self._authorized_request(
             "POST",
@@ -450,16 +444,6 @@ class PayPalGateway(PaymentGateway):
             request_id=f"phsarkhmer-{request.order_id}",
         )
         order_id = _require_value(str(data.get("id", "")), "PayPal order ID")
-        approval_url = next(
-            (
-                str(link.get("href"))
-                for link in data.get("links", [])
-                if link.get("rel") in {"payer-action", "approve"}
-            ),
-            "",
-        )
-        if not approval_url:
-            raise PaymentException("PayPal did not return a customer approval URL")
         return ChargeResult(
             success=True,
             provider_payment_id=order_id,
@@ -469,8 +453,9 @@ class PayPalGateway(PaymentGateway):
             raw_response={
                 "paypal_order_id": order_id,
                 "paypal_status": data.get("status"),
+                "ui_mode": "card_fields",
             },
-            action=PaymentAction(type="redirect", url=approval_url),
+            action=PaymentAction(type="paypal_card", client_token=client_token),
         )
 
     @staticmethod
@@ -914,7 +899,7 @@ class PaymentService:
             currency=result.currency.upper(),
             status=result.payment_status,
             gateway_data={**dict(payment.gateway_data or {}), **result.raw_response},
-            refresh=False,
+            refresh=True,
         )
 
         if result.confirm_order and order.status == OrderStatus.PENDING:
@@ -988,7 +973,7 @@ class PaymentService:
             currency=result.currency.upper(),
             status=result.payment_status,
             gateway_data={**dict(payment.gateway_data or {}), **result.raw_response},
-            refresh=False,
+            refresh=True,
         )
 
         if result.confirm_order and order.status == OrderStatus.PENDING:
@@ -1042,6 +1027,7 @@ class PaymentService:
             if new_refunded_amount >= payment.amount
             else PaymentStatus.PARTIALLY_REFUNDED
         )
+        order = payment.order
         payment = await self._payments.update(
             payment,
             refunded_amount=new_refunded_amount,
@@ -1050,10 +1036,9 @@ class PaymentService:
                 **dict(payment.gateway_data or {}),
                 "last_refund": result.raw_response,
             },
-            refresh=False,
+            refresh=True,
         )
 
-        order = payment.order
         if new_status == PaymentStatus.REFUNDED and order is not None:
             await self._orders.update(order, status=OrderStatus.REFUNDED, refresh=False)
         return payment

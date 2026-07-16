@@ -3,8 +3,13 @@
 import { useEffect, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
+import Image from "next/image";
 import { api } from "@/src/lib/api-client";
-import { useIsAuthenticated } from "@/src/store/auth-store";
+import { resolveMediaUrl } from "@/src/lib/api/client";
+import {
+  useHasHydrated,
+  useIsAuthenticated,
+} from "@/src/store/auth-store";
 import type { OrderResponse, Payment, Shipment } from "@/src/types/api";
 import {
   Package,
@@ -48,6 +53,7 @@ export default function OrderDetailPage() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const isAuthenticated = useIsAuthenticated();
+  const hasHydrated = useHasHydrated();
 
   const orderId = params.id as string;
   const justPlaced = searchParams.get("success") === "true";
@@ -58,10 +64,12 @@ export default function OrderDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  const orderStatus = order?.status;
 
   useEffect(() => {
+    if (!hasHydrated) return;
     if (!isAuthenticated) {
-      router.push("/auth/login");
+      router.replace(`/auth/login?next=/dashboard/orders/${orderId}`);
       return;
     }
     Promise.all([
@@ -78,7 +86,22 @@ export default function OrderDetailPage() {
         setError(error instanceof Error ? error.message : "Order not found"),
       )
       .finally(() => setLoading(false));
-  }, [isAuthenticated, orderId, router]);
+  }, [hasHydrated, isAuthenticated, orderId, router]);
+
+  // Keep the fulfillment timeline current while the order is still moving.
+  useEffect(() => {
+    if (!hasHydrated || !isAuthenticated || !orderStatus) return;
+    if (["delivered", "cancelled", "refunded"].includes(orderStatus)) return;
+
+    const intervalId = window.setInterval(() => {
+      void api.orders
+        .get(orderId)
+        .then((updatedOrder) => setOrder(updatedOrder))
+        .catch(() => undefined);
+    }, 15_000);
+
+    return () => window.clearInterval(intervalId);
+  }, [hasHydrated, isAuthenticated, orderId, orderStatus]);
 
   async function handleCancel() {
     if (!confirm("Are you sure you want to cancel this order?")) return;
@@ -93,6 +116,7 @@ export default function OrderDetailPage() {
     }
   }
 
+  if (!hasHydrated || !isAuthenticated) return <OrderDetailSkeleton />;
   if (loading) return <OrderDetailSkeleton />;
   if (error || !order)
     return (
@@ -237,8 +261,14 @@ export default function OrderDetailPage() {
           <div className="space-y-4 divide-y divide-gray-50 dark:divide-gray-800">
             {order.items.map((item) => (
               <div key={item.id} className="flex gap-4 pt-4 first:pt-0">
-                <div className="w-16 h-16 rounded-lg bg-gray-100 dark:bg-gray-800 flex items-center justify-center text-2xl shrink-0">
-                  📦
+                <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-lg bg-gray-100 dark:bg-gray-800">
+                  <Image
+                    src={resolveMediaUrl(item.product_image_url)}
+                    alt={item.product_name}
+                    fill
+                    sizes="64px"
+                    className="object-cover"
+                  />
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="font-medium text-gray-900 dark:text-white text-sm">

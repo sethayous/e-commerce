@@ -104,7 +104,9 @@ export interface ShippingAddress {
 
 // Orders, payments and logistics
 export type OrderStatus = Schema["OrderStatus"];
-export type OrderItem = Schema["OrderItemResponse"];
+export type OrderItem = Schema["OrderItemResponse"] & {
+  product_image_url?: string | null;
+};
 export type OrderResponse = Omit<
   Schema["OrderResponse"],
   "items" | "shipping_address"
@@ -127,10 +129,12 @@ export interface PaymentCompletionRequest {
 }
 
 export interface PaymentAction {
-  type: "none" | "redirect" | "form";
+  type: "none" | "redirect" | "form" | "embedded" | "paypal_card";
   url?: string | null;
   method: "GET" | "POST";
   fields?: Record<string, string> | null;
+  client_secret?: string | null;
+  client_token?: string | null;
 }
 
 export interface PaymentInitiationResponse {
@@ -157,3 +161,5 @@ export type ChatMessageRequest = Schema["ChatMessageRequest"];
 
 // Coupons
 export type Coupon = Schema["CouponResponse"];
+export type CouponCreateRequest = Schema["CouponCreateRequest"];
+export type CouponUpdateRequest = Schema["CouponUpdateRequest"];

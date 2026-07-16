@@ -8,5 +8,7 @@ export function useVendorDashboard(enabled = true) {
     queryKey: ["vendor", "dashboard"],
     queryFn: getVendorDashboard,
     enabled,
+    refetchInterval: 5_000,
+    refetchIntervalInBackground: true,
   });
 }

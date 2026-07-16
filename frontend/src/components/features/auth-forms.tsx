@@ -38,9 +38,11 @@ export function LoginForm({
       await login(data);
       toast.success("Welcome back!");
       router.push(redirectTo);
-    } catch (err: any) {
+    } catch (error: unknown) {
       toast.error(
-        err.message ?? "Login failed. Please check your credentials.",
+        error instanceof Error
+          ? error.message
+          : "Login failed. Please check your credentials.",
       );
     }
   }
@@ -185,8 +187,10 @@ export function RegisterForm() {
       });
       toast.success("Account created! Welcome to PhsarKhmer.");
       router.push("/dashboard");
-    } catch (err: any) {
-      toast.error(err.message ?? "Registration failed.");
+    } catch (error: unknown) {
+      toast.error(
+        error instanceof Error ? error.message : "Registration failed.",
+      );
     }
   }
 

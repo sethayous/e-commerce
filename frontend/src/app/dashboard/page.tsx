@@ -1,9 +1,15 @@
 "use client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { api } from "@/src/lib/api-client";
-import { useIsAuthenticated, useUser } from "@/src/store/auth-store";
+import { resolveMediaUrl } from "@/src/lib/api/client";
+import {
+  useHasHydrated,
+  useIsAuthenticated,
+  useUser,
+} from "@/src/store/auth-store";
 import type { OrderResponse } from "@/src/types/api";
 import type { LucideIcon } from "lucide-react";
 import {
@@ -55,21 +61,37 @@ const STATUS_CONFIG: Record<
 export default function CustomerDashboardPage() {
   const router = useRouter();
   const isAuthenticated = useIsAuthenticated();
+  const hasHydrated = useHasHydrated();
   const user = useUser();
   const [orders, setOrders] = useState<OrderResponse[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    if (!hasHydrated) return;
     if (!isAuthenticated) {
-      router.push("/auth/login");
+      router.replace("/auth/login?next=/dashboard");
       return;
     }
-    api.orders
-      .list({ page: 1 })
-      .then((r) => setOrders(r.items))
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, [isAuthenticated, router]);
+
+    let active = true;
+    const loadOrders = async () => {
+      try {
+        const response = await api.orders.list({ page: 1 });
+        if (active) setOrders(response.items);
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+
+    void loadOrders();
+    const intervalId = window.setInterval(() => void loadOrders(), 10_000);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+    };
+  }, [hasHydrated, isAuthenticated, router]);
+
+  if (!hasHydrated || !isAuthenticated) return null;
 
   return (
     <div className="max-w-4xl mx-auto px-4 py-8">
@@ -164,7 +186,17 @@ export default function CustomerDashboardPage() {
                 className="block bg-white dark:bg-gray-900 rounded-xl border border-gray-100 dark:border-gray-800 p-5 hover:shadow-sm hover:border-gray-200 dark:hover:border-gray-700 transition-all"
               >
                 <div className="flex items-start justify-between gap-4">
-                  <div className="flex-1 min-w-0">
+                  <div className="flex min-w-0 flex-1 gap-4">
+                    <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-lg bg-gray-100 dark:bg-gray-800">
+                      <Image
+                        src={resolveMediaUrl(order.items[0]?.product_image_url)}
+                        alt={order.items[0]?.product_name ?? "Order product"}
+                        fill
+                        sizes="64px"
+                        className="object-cover"
+                      />
+                    </div>
+                    <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-3 mb-1">
                       <span className="font-mono text-sm font-bold text-gray-900 dark:text-white">
                         {order.order_number}
@@ -184,10 +216,14 @@ export default function CustomerDashboardPage() {
                         day: "numeric",
                       })}
                     </p>
-                    <p className="text-xs text-gray-500 mt-0.5">
+                    <p className="truncate text-xs text-gray-500 mt-0.5">
+                      {order.items.map((item) => item.product_name).join(", ")}
+                    </p>
+                    <p className="text-xs text-gray-400 mt-0.5">
                       {order.items.length} item
                       {order.items.length !== 1 ? "s" : ""}
                     </p>
+                    </div>
                   </div>
                   <div className="text-right shrink-0">
                     <p className="font-bold text-gray-900 dark:text-white">

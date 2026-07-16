@@ -7,6 +7,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import toast from "react-hot-toast";
 import { useAuthStore } from "@/src/store/auth-store";
+import { getRoleHome } from "@/src/lib/auth/role-home";
 import { Eye, EyeOff } from "lucide-react";
 
 const schema = z.object({
@@ -30,11 +31,15 @@ export default function LoginPage() {
       await login(data);
       toast.success("Welcome back!");
       const requestedPath = new URLSearchParams(window.location.search).get("next");
+      const user = useAuthStore.getState().user;
+      const roleHome = getRoleHome(user?.role);
       const safePath =
         requestedPath?.startsWith("/") && !requestedPath.startsWith("//")
           ? requestedPath
-          : "/";
-      router.push(safePath);
+          : null;
+      const destination =
+        user?.role === "customer" && safePath ? safePath : roleHome;
+      router.replace(destination);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Login failed");
     }

@@ -37,7 +37,7 @@ export default function AddressesPage() {
   useEffect(() => {
     if (!hasHydrated) return;
     if (!isAuthenticated) {
-      router.push("/auth/login");
+      router.replace("/auth/login?next=/dashboard/addresses");
       return;
     }
     void loadAddresses().catch((error: Error) => toast.error(error.message));

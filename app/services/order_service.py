@@ -13,13 +13,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions.http import NotFoundException, ValidationException
 from app.models.cart.cart_item import CartItem
 from app.models.enums.order import OrderStatus
-from app.models.enums.payment import PaymentStatus
+from app.models.enums.payment import PaymentProvider, PaymentStatus
 from app.models.orders.order import Order
 from app.models.orders.order_item import OrderItem
 from app.repositories.base import PageResult
 from app.repositories.cart_repository import CartRepository
 from app.repositories.coupon_repository import CouponRepository
 from app.repositories.order_repository import OrderRepository
+from app.repositories.payment_repository import PaymentRepository
 from app.schemas.order import CheckoutRequest
 from app.services.common import money
 from app.services.coupon_service import CouponService
@@ -34,6 +35,7 @@ class OrderService:
         self._orders = OrderRepository(db)
         self._carts = CartRepository(db)
         self._coupon_repo = CouponRepository(db)
+        self._payments = PaymentRepository(db)
         self._coupons = CouponService(db)
         self._inventory = InventoryService(db)
 
@@ -292,11 +294,31 @@ class OrderService:
                 f"Cannot transition order from '{order.status}' to '{status}'"
             )
 
-        return await self._orders.update(
+        updated_order = await self._orders.update(
             order,
             status=status,
             refresh=False,
         )
+
+        # A Cash on Delivery payment remains pending while the parcel is in
+        # transit. Delivery confirms that the vendor collected the cash.
+        if (
+            status == OrderStatus.DELIVERED
+            and order.payment is not None
+            and order.payment.provider == PaymentProvider.COD
+            and order.payment.status == PaymentStatus.PENDING
+        ):
+            await self._payments.update(
+                order.payment,
+                status=PaymentStatus.SUCCEEDED,
+                gateway_data={
+                    **dict(order.payment.gateway_data or {}),
+                    "cash_collected": True,
+                },
+                refresh=False,
+            )
+
+        return updated_order
 
     async def _reserve_and_price(
         self,

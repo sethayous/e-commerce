@@ -43,6 +43,7 @@ class OrderItemResponse(BaseModel):
     variant_id: UUID | None = None
     variant_name: str | None = None
     product_name: str
+    product_image_url: str | None = None
     sku: str
     quantity: int
     unit_price: Decimal

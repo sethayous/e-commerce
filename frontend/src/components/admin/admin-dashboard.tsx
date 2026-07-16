@@ -11,11 +11,18 @@ import { useAdminTab } from "@/src/hooks/use-admin-tab";
 import { usePlatformStats } from "@/src/hooks/use-platform-stats";
 import { useStoreReports } from "@/src/hooks/use-store-reports";
 import { useToggleVendorStatus, useVendors } from "@/src/hooks/use-vendors";
+import {
+  useCustomers,
+  useToggleCustomerStatus,
+} from "@/src/hooks/use-customers";
+import { useAdminCoupons } from "@/src/hooks/use-admin-coupons";
 import { AdminDashboardSkeleton } from "./admin-dashboard-skeleton";
 import { KpiGrid } from "./kpi-grid";
 import { AdminTabs } from "./admin-tabs";
 import { OverviewTab } from "./overview-tab";
 import { VendorsTab } from "./vendors-tab";
+import { CustomersTab } from "./customers-tab";
+import { CouponsTab } from "./coupons-tab";
 import { CreateVendorTab } from "./create-vendor-tab";
 import { StoreReportsTab } from "./store-reports-tab";
 import { RecommendationStatusCard } from "./recommendation-status-card";
@@ -32,13 +39,23 @@ export function AdminDashboard() {
   );
   const { data: vendors = [], isLoading: vendorsLoading } =
     useVendors(isAuthorized);
+  const { data: customers = [], isLoading: customersLoading } =
+    useCustomers(isAuthorized);
+  const { data: coupons = [], isLoading: couponsLoading } =
+    useAdminCoupons(isAuthorized);
   const { mutate: toggleVendorStatus } = useToggleVendorStatus();
+  const { mutate: toggleCustomerStatus } = useToggleCustomerStatus();
 
   // Stay on the skeleton until the guard has authorized the user AND the
   // three initial queries have resolved — mirrors the original page's
   // single `loading` flag, which covered both cases.
   const loading =
-    !isAuthorized || platformLoading || storesLoading || vendorsLoading;
+    !isAuthorized ||
+    platformLoading ||
+    storesLoading ||
+    vendorsLoading ||
+    customersLoading ||
+    couponsLoading;
 
   if (loading) return <AdminDashboardSkeleton />;
 
@@ -56,6 +73,8 @@ export function AdminDashboard() {
       <AdminTabs
         activeTab={tab}
         vendorCount={vendors.length}
+        customerCount={customers.length}
+        couponCount={coupons.length}
         onChange={changeTab}
       />
 
@@ -77,6 +96,17 @@ export function AdminDashboard() {
           }
         />
       )}
+
+      {tab === "customers" && (
+        <CustomersTab
+          customers={customers}
+          onToggleStatus={(id, isActive) =>
+            toggleCustomerStatus({ id, isActive })
+          }
+        />
+      )}
+
+      {tab === "coupons" && <CouponsTab enabled={isAuthorized} />}
 
       {tab === "create-vendor" && (
         <CreateVendorTab onCreated={() => changeTab("vendors")} />

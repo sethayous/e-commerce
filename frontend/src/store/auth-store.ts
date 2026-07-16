@@ -4,6 +4,7 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { api } from "@/src/lib/api";
 import {
+  ApiError,
   clearAuthTokens,
   hasStoredAccessToken,
   hydrateAuthTokens,
@@ -99,9 +100,17 @@ export const useAuthStore = create<AuthState>()(
         try {
           const user = await api.auth.me();
           set({ user, error: null });
-        } catch {
-          clearAuthTokens();
-          set({ user: null });
+        } catch (error) {
+          // A temporary network/proxy failure during a hard refresh must not
+          // destroy a valid local session. Clear credentials only when the
+          // API explicitly rejects authentication.
+          if (
+            error instanceof ApiError &&
+            (error.statusCode === 401 || error.statusCode === 403)
+          ) {
+            clearAuthTokens();
+            set({ user: null });
+          }
         }
       },
 

@@ -5,6 +5,7 @@ import { ProductCard } from "@/src/components/features/product-card";
 import { CategoryGrid } from "@/src/components/features/category-grid";
 import { HeroSection } from "@/src/components/features/hero-section";
 import { RecommendationStrip } from "@/src/components/features/recommendation-strip";
+import { RoleHomeRedirect } from "@/src/components/auth/role-home-redirect";
 
 export const metadata: Metadata = {
   title: "PhsarKhmer Smart E-Commerce – AI-Powered Shopping",
@@ -37,6 +38,7 @@ export default async function HomePage() {
 
   return (
     <div>
+      <RoleHomeRedirect />
       <HeroSection />
 
       {/* Categories */}

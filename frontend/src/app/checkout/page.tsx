@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useForm } from "react-hook-form";
@@ -20,7 +20,13 @@ import {
 import { useCartStore } from "@/src/store/cart-store";
 import { useHasHydrated, useIsAuthenticated } from "@/src/store/auth-store";
 import { api } from "@/src/lib/api-client";
-import type { OrderResponse, PaymentAction } from "@/src/types/api";
+import type {
+  OrderResponse,
+  PaymentAction,
+  PaymentProvider,
+} from "@/src/types/api";
+import { StripeEmbeddedCheckout } from "@/src/components/payments/stripe-embedded-checkout";
+import { PayPalCardFields } from "@/src/components/payments/paypal-card-fields";
 
 const checkoutSchema = z.object({
   full_name: z.string().min(2, "Full name is required"),
@@ -44,6 +50,13 @@ const checkoutSchema = z.object({
 
 type CheckoutForm = z.infer<typeof checkoutSchema>;
 
+type PendingOnlinePayment = {
+  order: OrderResponse;
+  provider: Extract<PaymentProvider, "stripe" | "paypal">;
+  action: PaymentAction;
+  providerPaymentId: string;
+};
+
 const STEPS = [
   { id: 1, label: "Address", icon: MapPin },
   { id: 2, label: "Payment", icon: CreditCard },
@@ -59,8 +72,8 @@ const PAYMENT_METHODS = [
   },
   {
     id: "paypal" as const,
-    label: "PayPal",
-    description: "Use your PayPal account",
+    label: "PayPal Card",
+    description: "Enter a credit or debit card",
     icon: WalletCards,
   },
   {
@@ -120,6 +133,8 @@ async function trackPurchase(order: OrderResponse): Promise<void> {
 export default function CheckoutPage() {
   const [currentStep, setCurrentStep] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [pendingPayment, setPendingPayment] =
+    useState<PendingOnlinePayment | null>(null);
 
   const cart = useCartStore((state) => state.cart);
   const fetchCart = useCartStore((state) => state.fetchCart);
@@ -224,6 +239,40 @@ export default function CheckoutPage() {
         provider: data.payment_provider,
       });
 
+      if (initiation.action.type === "embedded") {
+        if (!initiation.action.client_secret) {
+          throw new Error("Stripe did not return an embedded checkout secret.");
+        }
+        if (!initiation.payment.provider_payment_id) {
+          throw new Error("Stripe did not return a payment reference.");
+        }
+        clearCartState();
+        setPendingPayment({
+          order: createdOrder,
+          provider: "stripe",
+          action: initiation.action,
+          providerPaymentId: initiation.payment.provider_payment_id,
+        });
+        return;
+      }
+
+      if (initiation.action.type === "paypal_card") {
+        if (!initiation.payment.provider_payment_id) {
+          throw new Error("PayPal did not return an order reference.");
+        }
+        if (!initiation.action.client_token) {
+          throw new Error("PayPal did not return a secure card-fields token.");
+        }
+        clearCartState();
+        setPendingPayment({
+          order: createdOrder,
+          provider: "paypal",
+          action: initiation.action,
+          providerPaymentId: initiation.payment.provider_payment_id,
+        });
+        return;
+      }
+
       if (initiation.action.type === "redirect") {
         if (!initiation.action.url) {
           throw new Error("The payment provider did not return a checkout URL.");
@@ -244,20 +293,111 @@ export default function CheckoutPage() {
       toast.success("Order placed successfully!");
       router.push(`/dashboard/orders/${createdOrder.id}?success=true`);
     } catch (error) {
-      if (createdOrder) {
-        await api.orders.cancel(createdOrder.id).catch(() => undefined);
-      }
       const message =
         error instanceof Error
           ? error.message
           : "Checkout failed. Please try again.";
+
+      if (createdOrder) {
+        // Do not automatically cancel an order after a provider request fails.
+        // The provider may already have created a hosted checkout session even
+        // when a later API response/serialization step fails. Keep the order
+        // pending so the customer can review or cancel it explicitly.
+        clearCartState();
+        toast.error(`${message} Your order remains pending.`);
+        router.push(`/dashboard/orders/${createdOrder.id}`);
+        return;
+      }
+
       toast.error(message);
     } finally {
       setIsSubmitting(false);
     }
   }
 
+  const completePayPalCardPayment = useCallback(
+    async (paypalOrderId: string) => {
+      if (!pendingPayment || pendingPayment.provider !== "paypal") return;
+      setIsSubmitting(true);
+      try {
+        const payment = await api.payments.complete({
+          order_id: pendingPayment.order.id,
+          provider: "paypal",
+          provider_payment_id: paypalOrderId,
+        });
+        if (payment.status !== "succeeded") {
+          throw new Error("PayPal has not completed this card payment.");
+        }
+        await trackPurchase(pendingPayment.order);
+        toast.success("Card payment completed successfully!");
+        router.push(
+          `/dashboard/orders/${pendingPayment.order.id}?success=true`,
+        );
+      } catch (error) {
+        toast.error(
+          error instanceof Error
+            ? error.message
+            : "PayPal card payment could not be completed.",
+        );
+      } finally {
+        setIsSubmitting(false);
+      }
+    },
+    [pendingPayment, router],
+  );
+
+  const handlePayPalError = useCallback((message: string) => {
+    toast.error(message);
+  }, []);
+
   if (!hasHydrated || !isAuthenticated) return null;
+
+  if (pendingPayment) {
+    return (
+      <div className="mx-auto max-w-3xl px-4 py-10">
+        <div className="mb-6">
+          <p className="text-sm font-semibold uppercase tracking-wider text-brand-600">
+            Order {pendingPayment.order.order_number}
+          </p>
+          <h1 className="mt-1 text-2xl font-bold text-gray-900 dark:text-white">
+            Complete your card payment
+          </h1>
+          <p className="mt-2 text-sm text-gray-500 dark:text-gray-400">
+            Your order is reserved and remains pending until the payment is
+            verified. Card details are collected securely by the payment
+            provider and never pass through PhsarKhmer.
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-gray-100 bg-white p-4 shadow-sm dark:border-gray-800 dark:bg-gray-900 sm:p-6">
+          {pendingPayment.provider === "stripe" ? (
+            <StripeEmbeddedCheckout
+              clientSecret={pendingPayment.action.client_secret ?? ""}
+            />
+          ) : (
+            <PayPalCardFields
+              paypalOrderId={pendingPayment.providerPaymentId}
+              clientToken={pendingPayment.action.client_token ?? ""}
+              onApprove={completePayPalCardPayment}
+              onError={handlePayPalError}
+            />
+          )}
+        </div>
+
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs text-gray-400">
+            Do not close this page while the payment is processing.
+          </p>
+          <Link
+            href={`/dashboard/orders/${pendingPayment.order.id}`}
+            className="text-sm font-semibold text-brand-600 hover:text-brand-700"
+          >
+            View pending order →
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   if (!cart || cart.items.length === 0) {
     return (
@@ -405,7 +545,7 @@ export default function CheckoutPage() {
 
                 {selectedPayment !== "cod" && (
                   <p className="rounded-xl bg-blue-50 px-4 py-3 text-xs text-blue-700 dark:bg-blue-900/20 dark:text-blue-300">
-                    After you place the order, you will continue to the selected provider&apos;s secure checkout page.
+                    Stripe and PayPal card fields will open securely inside this checkout. ABA PayWay continues through its signed payment page.
                   </p>
                 )}
 
@@ -468,7 +608,7 @@ export default function CheckoutPage() {
                   disabled={isSubmitting}
                   className="w-full flex items-center justify-center gap-2 bg-green-600 hover:bg-green-700 disabled:bg-green-400 text-white font-bold py-4 px-6 rounded-xl transition-colors text-base"
                 >
-                  {isSubmitting ? "Processing…" : "Place Order"}
+                  {isSubmitting ? "Processing…" : selectedPayment === "cod" ? "Place Order" : "Continue to Secure Card Payment"}
                 </button>
                 <p className="text-xs text-center text-gray-400">
                   The backend calculates the final total, reserves inventory, and verifies online payments before confirming the order.

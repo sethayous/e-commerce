@@ -120,6 +120,11 @@ class OrderStatusRequest(BaseModel):
     status: OrderStatus
 
 
+class VendorOrderStatusUpdateResponse(BaseModel):
+    id: UUID
+    status: OrderStatus
+
+
 class ReviewSubmissionRequest(BaseModel):
     rating: int = Field(ge=1, le=5)
     title: str | None = Field(default=None, max_length=255)

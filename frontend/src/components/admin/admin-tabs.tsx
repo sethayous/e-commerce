@@ -3,12 +3,16 @@ import type { AdminTab } from "@/src/types/admin";
 interface AdminTabsProps {
   activeTab: AdminTab;
   vendorCount: number;
+  customerCount: number;
+  couponCount: number;
   onChange: (tab: AdminTab) => void;
 }
 
 const TAB_CONFIG: { key: AdminTab; label: string }[] = [
   { key: "overview", label: "Overview" },
   { key: "vendors", label: "Vendors" },
+  { key: "customers", label: "Customers" },
+  { key: "coupons", label: "Deals & Coupons" },
   { key: "create-vendor", label: "+ Create Vendor" },
   { key: "store-reports", label: "Store Reports" },
 ];
@@ -17,6 +21,8 @@ const TAB_CONFIG: { key: AdminTab; label: string }[] = [
 export function AdminTabs({
   activeTab,
   vendorCount,
+  customerCount,
+  couponCount,
   onChange,
 }: AdminTabsProps) {
   return (
@@ -31,7 +37,13 @@ export function AdminTabs({
               : "text-gray-500 hover:text-gray-700"
           }`}
         >
-          {t.key === "vendors" ? `${t.label} (${vendorCount})` : t.label}
+          {t.key === "vendors"
+            ? `${t.label} (${vendorCount})`
+            : t.key === "customers"
+              ? `${t.label} (${customerCount})`
+              : t.key === "coupons"
+                ? `${t.label} (${couponCount})`
+                : t.label}
         </button>
       ))}
     </div>

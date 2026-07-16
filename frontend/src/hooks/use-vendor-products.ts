@@ -15,6 +15,8 @@ export function useVendorProducts(search: string) {
     queryKey: ["vendor", "products", search],
     queryFn: () => getVendorProducts({ search, pageSize: 100 }),
     select: (data) => (data.items ?? []).filter((p) => p.is_active),
+    refetchInterval: 10_000,
+    refetchIntervalInBackground: true,
   });
 }
 

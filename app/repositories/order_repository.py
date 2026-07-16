@@ -10,6 +10,7 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.interfaces import ORMOption
 
 from app.models.enums.order import OrderStatus
+from app.models.catalog.product import Product
 from app.models.orders.order import Order
 from app.models.orders.order_item import OrderItem
 from app.repositories.base import BaseRepository, PageResult
@@ -17,7 +18,9 @@ from app.repositories.base import BaseRepository, PageResult
 
 def _order_options() -> list[ORMOption]:
     return [
-        selectinload(Order.items).selectinload(OrderItem.product),
+        selectinload(Order.items)
+        .selectinload(OrderItem.product)
+        .selectinload(Product.images),
         selectinload(Order.items).selectinload(OrderItem.variant),
         selectinload(Order.payment),
         selectinload(Order.shipment),

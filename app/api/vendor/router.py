@@ -14,8 +14,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.contracts import (
     DailyRevenueResponse,
     MonthlyRevenueResponse,
+    OrderStatusRequest,
     VendorDashboardResponse,
     VendorOrderResponse,
+    VendorOrderStatusUpdateResponse,
     VendorProductDetailResponse,
     VendorProductResponse,
 )
@@ -77,6 +79,23 @@ async def vendor_orders(
 @router.get("/orders/summary")
 async def order_summary(current_user: VendorUser, db: AsyncSession = Depends(get_db)):
     return await VendorService(db).order_summary(current_user.id)
+
+
+@router.patch(
+    "/orders/{order_id}/status",
+    response_model=VendorOrderStatusUpdateResponse,
+)
+async def update_order_status(
+    order_id: UUID,
+    payload: OrderStatusRequest,
+    current_user: VendorUser,
+    db: AsyncSession = Depends(get_db),
+):
+    return await VendorService(db).update_order_status(
+        current_user.id,
+        order_id,
+        payload.status,
+    )
 
 
 @router.get("/products", response_model=PaginatedResponse[VendorProductResponse])

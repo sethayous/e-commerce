@@ -68,6 +68,27 @@ class AdminService:
             raise NotFoundException("Vendor", vendor_id)
         return await self._users.update(vendor, is_active=is_active)
 
+    async def list_customers(
+        self,
+        *,
+        page: int = 1,
+        page_size: int = 20,
+        active_only: bool = False,
+        search: str | None = None,
+    ):
+        return await self._reports.list_customers(
+            page=page,
+            page_size=page_size,
+            active_only=active_only,
+            search=search,
+        )
+
+    async def set_customer_active(self, customer_id: UUID, is_active: bool) -> User:
+        customer = await self._users.get_by_id(customer_id)
+        if customer is None or customer.role != UserRole.CUSTOMER:
+            raise NotFoundException("Customer", customer_id)
+        return await self._users.update(customer, is_active=is_active)
+
     async def platform_metrics(self) -> dict:
         return await self._reports.platform_metrics(days=30)
 
