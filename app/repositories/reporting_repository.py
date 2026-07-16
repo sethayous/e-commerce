@@ -37,15 +37,16 @@ class ReportingRepository:
     def __init__(self, db: AsyncSession) -> None:
         self._db = db
 
-    async def list_vendors(
+    async def _list_accounts(
         self,
+        role: UserRole,
         *,
         page: int = 1,
         page_size: int = 20,
         active_only: bool = False,
         search: str | None = None,
     ) -> dict:
-        filters = [User.role == UserRole.VENDOR]
+        filters = [User.role == role]
         if active_only:
             filters.append(User.is_active.is_(True))
         if search and search.strip():
@@ -55,6 +56,7 @@ class ReportingRepository:
                     User.full_name.ilike(term),
                     User.email.ilike(term),
                     User.username.ilike(term),
+                    User.phone.ilike(term),
                 )
             )
         total = int(
@@ -74,6 +76,38 @@ class ReportingRepository:
             "page_size": page_size,
             "pages": (total + page_size - 1) // page_size,
         }
+
+    async def list_vendors(
+        self,
+        *,
+        page: int = 1,
+        page_size: int = 20,
+        active_only: bool = False,
+        search: str | None = None,
+    ) -> dict:
+        return await self._list_accounts(
+            UserRole.VENDOR,
+            page=page,
+            page_size=page_size,
+            active_only=active_only,
+            search=search,
+        )
+
+    async def list_customers(
+        self,
+        *,
+        page: int = 1,
+        page_size: int = 20,
+        active_only: bool = False,
+        search: str | None = None,
+    ) -> dict:
+        return await self._list_accounts(
+            UserRole.CUSTOMER,
+            page=page,
+            page_size=page_size,
+            active_only=active_only,
+            search=search,
+        )
 
     async def platform_metrics(self, *, days: int = 30) -> dict:
         since = datetime.now(UTC) - timedelta(days=days)
@@ -302,6 +336,19 @@ class ReportingRepository:
         for order_status, count in result.all():
             counts[order_status.value] = int(count or 0)
         return counts
+
+    async def vendor_has_order(self, vendor_id: UUID, order_id: UUID) -> bool:
+        """Return whether an order contains at least one product owned by a vendor."""
+
+        count = await self._db.scalar(
+            select(func.count(OrderItem.id))
+            .join(Product, Product.id == OrderItem.product_id)
+            .where(
+                OrderItem.order_id == order_id,
+                Product.vendor_id == vendor_id,
+            )
+        )
+        return bool(count)
 
     async def vendor_orders(
         self,

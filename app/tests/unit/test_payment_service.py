@@ -81,7 +81,7 @@ class TestGatewayFactory:
 
 class TestStripeGateway:
     @pytest.mark.asyncio
-    async def test_creates_hosted_checkout_session(
+    async def test_creates_embedded_checkout_session(
         self,
         monkeypatch: pytest.MonkeyPatch,
         charge_request: ChargeRequest,
@@ -89,7 +89,7 @@ class TestStripeGateway:
         create = MagicMock(
             return_value=SimpleNamespace(
                 id="cs_test_123",
-                url="https://checkout.stripe.com/c/pay/cs_test_123",
+                client_secret="cs_test_123_secret_abc",
                 status="open",
             )
         )
@@ -101,11 +101,13 @@ class TestStripeGateway:
 
         assert result.payment_status == PaymentStatus.PENDING
         assert result.provider_payment_id == "cs_test_123"
-        assert result.action.type == "redirect"
-        assert result.action.url == "https://checkout.stripe.com/c/pay/cs_test_123"
-        success_url = create.call_args.kwargs["success_url"]
-        assert "{CHECKOUT_SESSION_ID}" in success_url
-        assert "%7BCHECKOUT_SESSION_ID%7D" not in success_url
+        assert result.action.type == "embedded"
+        assert result.action.client_secret == "cs_test_123_secret_abc"
+        assert create.call_args.kwargs["ui_mode"] == "embedded"
+        assert create.call_args.kwargs["payment_method_types"] == ["card"]
+        return_url = create.call_args.kwargs["return_url"]
+        assert "{CHECKOUT_SESSION_ID}" in return_url
+        assert "%7BCHECKOUT_SESSION_ID%7D" not in return_url
 
     @pytest.mark.asyncio
     async def test_completes_paid_checkout_session(
@@ -178,24 +180,21 @@ class TestPayPalGateway:
     async def test_creates_paypal_order(self, charge_request: ChargeRequest):
         gateway = PayPalGateway()
         gateway._authorized_request = AsyncMock(  # type: ignore[method-assign]
-            return_value={
-                "id": "5O190127TN364715T",
-                "status": "CREATED",
-                "links": [
-                    {
-                        "rel": "payer-action",
-                        "href": "https://www.sandbox.paypal.com/checkoutnow?token=5O190",
-                    }
-                ],
-            }
+            side_effect=[
+                {"client_token": "paypal-client-token-123"},
+                {
+                    "id": "5O190127TN364715T",
+                    "status": "CREATED",
+                },
+            ]
         )
 
         result = await gateway.charge(charge_request)
 
         assert result.provider_payment_id == "5O190127TN364715T"
-        assert result.action.type == "redirect"
-        assert "paypal.com" in str(result.action.url)
-        payload = gateway._authorized_request.call_args.kwargs["json_body"]  # type: ignore[attr-defined]
+        assert result.action.type == "paypal_card"
+        assert result.action.client_token == "paypal-client-token-123"
+        payload = gateway._authorized_request.call_args_list[1].kwargs["json_body"]  # type: ignore[attr-defined]
         assert payload["purchase_units"][0]["custom_id"] == str(charge_request.order_id)
         assert payload["purchase_units"][0]["amount"]["value"] == "99.99"
 

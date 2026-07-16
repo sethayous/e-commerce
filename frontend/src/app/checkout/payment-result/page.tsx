@@ -18,11 +18,19 @@ import type { OrderResponse, PaymentProvider } from "@/src/types/api";
 
 type ResultState = "checking" | "success" | "pending" | "cancelled" | "error";
 
-const PROVIDER_LABELS: Partial<Record<PaymentProvider, string>> = {
+type ResultProvider = Extract<
+  PaymentProvider,
+  "stripe" | "paypal" | "aba_payway"
+>;
+
+function isResultProvider(value: string | null): value is ResultProvider {
+  return value === "stripe" || value === "paypal" || value === "aba_payway";
+}
+
+const PROVIDER_LABELS: Record<ResultProvider, string> = {
   stripe: "Stripe",
   paypal: "PayPal",
   aba_payway: "ABA PayWay",
-  cod: "Cash on Delivery",
 };
 
 function delay(milliseconds: number): Promise<void> {
@@ -61,7 +69,7 @@ function PaymentResultContent() {
   const [state, setState] = useState<ResultState>("checking");
   const [message, setMessage] = useState("Verifying your payment securely…");
 
-  const provider = searchParams.get("provider") as PaymentProvider | null;
+  const provider = searchParams.get("provider");
   const orderId = searchParams.get("order_id");
   const cancelled = searchParams.get("cancelled") === "true";
 
@@ -75,11 +83,14 @@ function PaymentResultContent() {
       return;
     }
 
-    if (!provider || !orderId || !(provider in PROVIDER_LABELS)) {
+    if (!isResultProvider(provider) || !orderId) {
       setState("error");
       setMessage("The payment return link is incomplete or invalid.");
       return;
     }
+
+    const verifiedProvider = provider;
+    const verifiedOrderId = orderId;
 
     clearCartState();
 
@@ -87,7 +98,7 @@ function PaymentResultContent() {
       setState("checking");
       setMessage("Cancelling the unpaid order and releasing its reserved stock…");
       void api.orders
-        .cancel(orderId)
+        .cancel(verifiedOrderId)
         .then(() => {
           setState("cancelled");
           setMessage(
@@ -109,39 +120,39 @@ function PaymentResultContent() {
 
     async function verifyPayment() {
       const providerPaymentId =
-        provider === "stripe"
+        verifiedProvider === "stripe"
           ? searchParams.get("session_id") || undefined
-          : provider === "paypal"
+          : verifiedProvider === "paypal"
             ? searchParams.get("token") || undefined
             : undefined;
 
-      if ((provider === "stripe" || provider === "paypal") && !providerPaymentId) {
+      if ((verifiedProvider === "stripe" || verifiedProvider === "paypal") && !providerPaymentId) {
         if (active) {
           setState("error");
-          setMessage(`${PROVIDER_LABELS[provider]} did not return a payment reference.`);
+          setMessage(`${PROVIDER_LABELS[verifiedProvider]} did not return a payment reference.`);
         }
         return;
       }
 
       // ABA may redirect before its callback reaches the API, so allow a few
       // verification attempts. Stripe and PayPal usually settle immediately.
-      const maxAttempts = provider === "aba_payway" ? 6 : 2;
+      const maxAttempts = verifiedProvider === "aba_payway" ? 6 : 2;
 
       for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
         try {
           const payment = await api.payments.complete({
-            order_id: orderId,
-            provider,
+            order_id: verifiedOrderId,
+            provider: verifiedProvider,
             provider_payment_id: providerPaymentId,
           });
 
           if (payment.status === "succeeded") {
-            const order = await api.orders.get(orderId);
+            const order = await api.orders.get(verifiedOrderId);
             await trackPurchaseOnce(order);
             if (!active) return;
             setState("success");
             setMessage(
-              `Your ${PROVIDER_LABELS[provider]} payment was verified and the order is confirmed.`,
+              `Your ${PROVIDER_LABELS[verifiedProvider]} payment was verified and the order is confirmed.`,
             );
             return;
           }
@@ -150,7 +161,7 @@ function PaymentResultContent() {
             if (!active) return;
             setState("error");
             setMessage(
-              `${PROVIDER_LABELS[provider]} did not approve this payment. The order was not confirmed.`,
+              `${PROVIDER_LABELS[verifiedProvider]} did not approve this payment. The order was not confirmed.`,
             );
             return;
           }
@@ -173,7 +184,7 @@ function PaymentResultContent() {
       if (active) {
         setState("pending");
         setMessage(
-          `Your ${PROVIDER_LABELS[provider]} payment is still being verified. You can safely check the order again from your account.`,
+          `Your ${PROVIDER_LABELS[verifiedProvider]} payment is still being verified. You can safely check the order again from your account.`,
         );
       }
     }

@@ -9,6 +9,8 @@ export function useDailyRevenue(days = 30, enabled = true) {
     queryFn: () => getDailyRevenue(days),
     select: (data) => (Array.isArray(data) ? data : []),
     enabled,
+    refetchInterval: 5_000,
+    refetchIntervalInBackground: true,
   });
 }
 
@@ -19,5 +21,7 @@ export function useMonthlyRevenue(enabled = true) {
     queryFn: getMonthlyRevenue,
     select: (data) => (Array.isArray(data) ? data : []),
     enabled,
+    refetchInterval: 5_000,
+    refetchIntervalInBackground: true,
   });
 }

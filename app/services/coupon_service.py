@@ -173,8 +173,15 @@ class CouponService:
             updated_by=updated_by,
         )
 
-    async def list_active(self, *, limit: int = 100) -> list[Coupon]:
+    async def list_coupons(
+        self, *, limit: int = 100, include_inactive: bool = False
+    ) -> list[Coupon]:
+        if include_inactive:
+            return await self._coupons.list_for_admin(limit=limit)
         return await self._coupons.list_active(limit=limit)
+
+    async def list_active(self, *, limit: int = 100) -> list[Coupon]:
+        return await self.list_coupons(limit=limit, include_inactive=False)
 
     @staticmethod
     def _validate_dates(

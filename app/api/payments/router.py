@@ -44,6 +44,8 @@ async def process_payment(
             url=action.url,
             method=action.method,
             fields=action.fields,
+            client_secret=action.client_secret,
+            client_token=action.client_token,
         ),
     )
 

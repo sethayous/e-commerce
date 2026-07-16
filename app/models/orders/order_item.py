@@ -78,3 +78,13 @@ class OrderItem(Base):
     variant: Mapped[Optional["ProductVariant"]] = relationship(
         back_populates="order_items"
     )
+
+    @property
+    def product_image_url(self) -> str | None:
+        """Return the current primary product image for customer order history."""
+        images = list(self.product.images) if self.product is not None else []
+        if not images:
+            return None
+        primary = next((image for image in images if image.is_primary), None)
+        selected = primary or min(images, key=lambda image: image.sort_order)
+        return selected.url

@@ -28,9 +28,12 @@ async def validate_coupon(
 async def list_coupons(
     current_user: AdminUser,
     limit: int = Query(default=100, ge=1, le=500),
+    include_inactive: bool = Query(default=True),
     db: AsyncSession = Depends(get_db),
 ):
-    return await CouponService(db).list_active(limit=limit)
+    return await CouponService(db).list_coupons(
+        limit=limit, include_inactive=include_inactive
+    )
 
 
 @router.post("", response_model=CouponResponse, status_code=status.HTTP_201_CREATED)

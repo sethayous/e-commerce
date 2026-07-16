@@ -19,6 +19,8 @@ export function useVendors(enabled = true) {
     queryFn: () => getVendors(100),
     select: (data) => data.items ?? [],
     enabled,
+    refetchInterval: 5_000,
+    refetchIntervalInBackground: true,
   });
 }
 
@@ -52,7 +54,7 @@ export function useToggleVendorStatus() {
 
   return useMutation({
     mutationFn: ({ id, isActive }: { id: string; isActive: boolean }) =>
-      updateVendorStatus(id, isActive),
+      updateVendorStatus(id, !isActive),
     onSuccess: (_vendor, variables) => {
       toast.success(
         variables.isActive ? "Vendor deactivated" : "Vendor activated",

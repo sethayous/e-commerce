@@ -28,6 +28,14 @@ export const vendorApi = {
     ),
   orderSummary: () =>
     apiFetch<OrderStatusSummary>("/vendor/orders/summary"),
+  updateOrderStatus: (orderId: string, status: OrderStatus) =>
+    apiFetch<{ id: string; status: OrderStatus }>(
+      `/vendor/orders/${orderId}/status`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ status }),
+      },
+    ),
   products: (
     params: { page?: number; page_size?: number; search?: string } = {},
   ) =>
@@ -46,6 +54,7 @@ export const getMonthlyRevenue = () => vendorApi.monthlyRevenue(12);
 export const getVendorOrders = (pageSize = 20) =>
   vendorApi.orders({ page_size: pageSize });
 export const getOrderSummary = vendorApi.orderSummary;
+export const updateVendorOrderStatus = vendorApi.updateOrderStatus;
 export const getVendorProducts = ({
   search,
   pageSize = 100,

@@ -9,6 +9,7 @@ import toast from "react-hot-toast";
 import { api } from "@/src/lib/api-client";
 import {
   useAuthStore,
+  useHasHydrated,
   useUser,
   useIsAuthenticated,
 } from "@/src/store/auth-store";
@@ -31,6 +32,7 @@ type ProfileForm = z.infer<typeof profileSchema>;
 export default function ProfilePage() {
   const router = useRouter();
   const isAuthenticated = useIsAuthenticated();
+  const hasHydrated = useHasHydrated();
   const user = useUser();
   const updateProfile = useAuthStore((state) => state.updateProfile);
   const [saving, setSaving] = useState(false);
@@ -52,12 +54,13 @@ export default function ProfilePage() {
   });
 
   useEffect(() => {
+    if (!hasHydrated) return;
     if (!isAuthenticated) {
-      router.push("/auth/login");
+      router.replace("/auth/login?next=/dashboard/profile");
       return;
     }
     if (user) reset({ full_name: user.full_name, phone: user.phone ?? "" });
-  }, [isAuthenticated, reset, router, user]);
+  }, [hasHydrated, isAuthenticated, reset, router, user]);
 
   async function onSubmit(data: ProfileForm) {
     setSaving(true);
@@ -97,7 +100,7 @@ export default function ProfilePage() {
     }
   }
 
-  if (!user) return null;
+  if (!hasHydrated || !isAuthenticated || !user) return null;
 
   return (
     <div className="max-w-2xl mx-auto px-4 py-8 space-y-8">

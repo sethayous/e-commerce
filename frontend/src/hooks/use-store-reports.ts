@@ -13,6 +13,8 @@ export function useStoreReports(days = 30, enabled = true) {
     queryFn: () => getStoreReports(days),
     select: (data) => (Array.isArray(data) ? data : []),
     enabled,
+    refetchInterval: 5_000,
+    refetchIntervalInBackground: true,
   });
 }
 

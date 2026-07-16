@@ -59,10 +59,12 @@ class PaymentResponse(BaseModel):
 class PaymentActionResponse(BaseModel):
     """Browser action required after a payment is initiated."""
 
-    type: Literal["none", "redirect", "form"] = "none"
+    type: Literal["none", "redirect", "form", "embedded", "paypal_card"] = "none"
     url: str | None = None
     method: Literal["GET", "POST"] = "GET"
     fields: dict[str, str] | None = None
+    client_secret: str | None = None
+    client_token: str | None = None
 
 
 class PaymentInitiationResponse(BaseModel):

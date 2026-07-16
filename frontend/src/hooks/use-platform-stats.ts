@@ -11,5 +11,7 @@ export function usePlatformStats(enabled = true) {
     queryKey: ["admin", "dashboard"],
     queryFn: getAdminDashboard,
     enabled,
+    refetchInterval: 5_000,
+    refetchIntervalInBackground: true,
   });
 }

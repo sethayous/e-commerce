@@ -15,6 +15,7 @@ import {
   useVendorOrders,
 } from "@/src/hooks/use-vendor-orders";
 import { useExportReport } from "@/src/hooks/use-export-report";
+import { useVendorOrderNotifications } from "@/src/hooks/use-vendor-order-notifications";
 import { VendorDashboardSkeleton } from "./vendor-dashboard-skeleton";
 import { VendorHeader } from "./vendor-header";
 import { KpiGrid } from "./kpi-grid";
@@ -41,6 +42,12 @@ export function VendorDashboard() {
   const { data: orderSummary, isLoading: summaryLoading } =
     useOrderSummary(isAuthorized);
   const { mutate: exportReport, isPending: exporting } = useExportReport();
+  const {
+    unreadCount,
+    permission,
+    enableNotifications,
+    clearUnread,
+  } = useVendorOrderNotifications(orders, isAuthorized);
 
   // Mirrors the original page's single `loading` flag, which covered the
   // guard check plus every eagerly-loaded query. Products is deliberately
@@ -62,6 +69,12 @@ export function VendorDashboard() {
         email={user?.email}
         onExport={() => exportReport(30)}
         exporting={exporting}
+        unreadOrders={unreadCount}
+        notificationsEnabled={permission === "granted"}
+        onNotificationsClick={() => {
+          if (permission === "granted") clearUnread();
+          else void enableNotifications();
+        }}
       />
 
       {dashboard && <KpiGrid dashboard={dashboard} />}

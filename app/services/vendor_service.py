@@ -6,12 +6,15 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.exceptions.http import ForbiddenException
 from app.models.enums.order import OrderStatus
 from app.repositories.reporting_repository import ReportingRepository
+from app.services.order_service import OrderService
 
 
 class VendorService:
     def __init__(self, db: AsyncSession) -> None:
+        self._db = db
         self._reports = ReportingRepository(db)
 
     async def dashboard(self, vendor_id: UUID) -> dict:
@@ -68,6 +71,20 @@ class VendorService:
 
     async def order_summary(self, vendor_id: UUID) -> dict[str, int]:
         return await self._reports.vendor_order_status_counts(vendor_id)
+
+    async def update_order_status(
+        self,
+        vendor_id: UUID,
+        order_id: UUID,
+        status: OrderStatus,
+    ) -> dict:
+        if not await self._reports.vendor_has_order(vendor_id, order_id):
+            raise ForbiddenException(
+                "You can only update orders containing products owned by your store"
+            )
+
+        order = await OrderService(self._db).set_status(order_id, status)
+        return {"id": order.id, "status": order.status}
 
     async def products(
         self,

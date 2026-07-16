@@ -53,6 +53,12 @@ class CouponRepository(BaseRepository[Coupon]):
             filters.append(Coupon.id != exclude_id)
         return await self.exists(filters)
 
+    async def list_for_admin(self, *, limit: int = 100) -> list[Coupon]:
+        return await self.get_all(
+            order_by=Coupon.created_at.desc(),
+            limit=limit,
+        )
+
     async def list_active(
         self,
         *,

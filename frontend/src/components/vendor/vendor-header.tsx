@@ -1,15 +1,26 @@
 import Link from 'next/link'
-import { Download, Plus } from 'lucide-react'
+import { Bell, Download, Plus } from 'lucide-react'
 
 interface VendorHeaderProps {
   fullName?: string
   email?: string
   onExport: () => void
   exporting: boolean
+  unreadOrders: number
+  notificationsEnabled: boolean
+  onNotificationsClick: () => void
 }
 
 /** Page title, vendor identity, and the export/add-product actions. */
-export function VendorHeader({ fullName, email, onExport, exporting }: VendorHeaderProps) {
+export function VendorHeader({
+  fullName,
+  email,
+  onExport,
+  exporting,
+  unreadOrders,
+  notificationsEnabled,
+  onNotificationsClick,
+}: VendorHeaderProps) {
   return (
     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
       <div>
@@ -19,6 +30,20 @@ export function VendorHeader({ fullName, email, onExport, exporting }: VendorHea
         </p>
       </div>
       <div className="flex gap-2">
+        <button
+          type="button"
+          onClick={onNotificationsClick}
+          className="relative flex items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-sm hover:bg-gray-50 dark:border-gray-700 dark:hover:bg-gray-800"
+          title={notificationsEnabled ? "Clear new-order notifications" : "Enable order notifications"}
+        >
+          <Bell className="h-4 w-4" />
+          <span className="hidden sm:inline">{notificationsEnabled ? "Notifications" : "Enable alerts"}</span>
+          {unreadOrders > 0 && (
+            <span className="absolute -right-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
+              {unreadOrders > 99 ? "99+" : unreadOrders}
+            </span>
+          )}
+        </button>
         <button
           onClick={onExport}
           disabled={exporting}
