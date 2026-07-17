@@ -16,6 +16,7 @@ from .catalog.product import Product
 from .catalog.product_image import ProductImage
 from .catalog.product_variant import ProductVariant
 from .catalog.review import Review
+from .catalog.wishlist_item import WishlistItem
 from .enums.analytics import EventType
 from .enums.inventory import InventoryTransactionType
 from .enums.order import OrderStatus
@@ -51,6 +52,7 @@ __all__ = [
     "ProductImage",
     "ProductVariant",
     "Review",
+    "WishlistItem",
     "Cart",
     "CartItem",
     "Inventory",

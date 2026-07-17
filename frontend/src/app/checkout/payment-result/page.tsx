@@ -28,9 +28,9 @@ function isResultProvider(value: string | null): value is ResultProvider {
 }
 
 const PROVIDER_LABELS: Record<ResultProvider, string> = {
-  stripe: "Stripe",
+  stripe: "Credit / Debit Card",
   paypal: "PayPal",
-  aba_payway: "ABA PayWay",
+  aba_payway: "KHQR",
 };
 
 function delay(milliseconds: number): Promise<void> {

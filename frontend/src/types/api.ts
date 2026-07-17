@@ -55,6 +55,19 @@ export type ProductDetail = Omit<
 export interface StorefrontResponse extends PaginatedResponse<ProductListItem> {
   vendor: StoreVendor;
 }
+export interface WishlistProduct extends ProductListItem {
+  is_active: boolean;
+  vendor: StoreVendor;
+}
+export interface WishlistItem {
+  id: string;
+  product_id: string;
+  product: WishlistProduct;
+  created_at: string;
+}
+export interface WishlistIdsResponse {
+  product_ids: string[];
+}
 export type ProductCreateRequest = Schema["ProductCreateRequest"];
 export type ProductUpdateRequest = Schema["ProductUpdateRequest"];
 export type ProductVariantCreateRequest =

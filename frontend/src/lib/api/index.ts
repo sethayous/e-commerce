@@ -22,6 +22,7 @@ import { reviewsApi } from "./reviews";
 import { shipmentsApi } from "./shipments";
 import { usersApi } from "./users";
 import { vendorApi } from "./vendor";
+import { wishlistApi } from "./wishlist";
 
 export const api = {
   auth: authApi,
@@ -40,4 +41,5 @@ export const api = {
   chatbot: chatbotApi,
   admin: adminApi,
   vendor: vendorApi,
+  wishlist: wishlistApi,
 };

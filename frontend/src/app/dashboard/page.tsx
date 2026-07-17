@@ -20,6 +20,7 @@ import {
   Truck,
   ShoppingBag,
   ArrowRight,
+  Heart,
 } from "lucide-react";
 
 const STATUS_CONFIG: Record<
@@ -105,7 +106,7 @@ export default function CustomerDashboardPage() {
       </div>
 
       {/* Quick actions */}
-      <div className="grid grid-cols-2 gap-4 mb-8 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-4 mb-8 sm:grid-cols-4">
         {[
           {
             href: "/products",
@@ -120,6 +121,13 @@ export default function CustomerDashboardPage() {
             icon: Package,
             color:
               "bg-red-50     text-red-600     dark:bg-red-900/20     dark:text-red-400",
+          },
+          {
+            href: "/dashboard/wishlist",
+            label: "My Wishlist",
+            icon: Heart,
+            color:
+              "bg-pink-50 text-pink-600 dark:bg-pink-900/20 dark:text-pink-400",
           },
           {
             href: "/dashboard/profile",

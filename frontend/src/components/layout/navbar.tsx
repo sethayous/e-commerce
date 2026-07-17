@@ -14,6 +14,7 @@ import {
   ChevronDown,
   Store,
   Shield,
+  Heart,
 } from "lucide-react";
 import {
   useAuthStore,
@@ -22,6 +23,7 @@ import {
 } from "@/src/store/auth-store";
 import { useCartStore } from "@/src/store/cart-store";
 import { api } from "@/src/lib/api-client";
+import { ThemeToggle } from "@/src/components/ui/theme-toggle";
 
 export function Navbar() {
   const router = useRouter();
@@ -103,6 +105,7 @@ export function Navbar() {
         ]
       : [
           { href: "/dashboard", label: "My Orders", icon: Package },
+          { href: "/dashboard/wishlist", label: "Wishlist", icon: Heart },
           { href: "/dashboard/profile", label: "Profile", icon: User },
           { href: "/dashboard/addresses", label: "Addresses", icon: Package },
         ];
@@ -167,6 +170,8 @@ export function Navbar() {
         )}
 
         <div className="flex items-center gap-2 ml-auto">
+          <ThemeToggle />
+
           {/* Cart — customers only */}
           {!isAdmin && !isVendor && (
             <button

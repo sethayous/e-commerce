@@ -75,8 +75,8 @@ const STEPS = [
 const PAYMENT_METHODS = [
   {
     id: "stripe" as const,
-    label: "Stripe",
-    description: "Pay securely by card",
+    label: "Credit / Debit Card",
+    description: "Secure card payment powered by Stripe",
     icon: CreditCard,
   },
   {
@@ -87,8 +87,8 @@ const PAYMENT_METHODS = [
   },
   {
     id: "aba_payway" as const,
-    label: "ABA PayWay",
-    description: "ABA PAY, KHQR, or card",
+    label: "KHQR",
+    description: "Scan each store's KHQR code",
     icon: Landmark,
   },
   {
@@ -382,7 +382,7 @@ export default function CheckoutPage() {
             Order {pendingQrPayment.order.order_number}
           </p>
           <h1 className="mt-1 text-2xl font-bold text-gray-900 dark:text-white">
-            Pay each store with ABA KHQR
+            Pay each store with KHQR
           </h1>
           <p className="mt-2 text-sm text-gray-500 dark:text-gray-400">
             This single order contains products from multiple stores. Scan each
@@ -660,7 +660,7 @@ export default function CheckoutPage() {
 
                 {selectedPayment !== "cod" && (
                   <p className="rounded-xl bg-blue-50 px-4 py-3 text-xs text-blue-700 dark:bg-blue-900/20 dark:text-blue-300">
-                    Stripe and PayPal card fields open securely inside this checkout. ABA shows each vendor’s uploaded KHQR and exact allocated amount.
+                    Credit / Debit Card and PayPal card fields open securely inside this checkout. KHQR shows each vendor’s uploaded code and exact allocated amount.
                   </p>
                 )}
 
@@ -768,7 +768,7 @@ export default function CheckoutPage() {
             </div>
             <div className="text-xs text-gray-400 dark:text-gray-500 text-center space-y-1">
               <p>🔒 Gateway secrets stay on the backend</p>
-              <p>Stripe, PayPal, ABA PayWay, and Cash on Delivery</p>
+              <p>Credit / Debit Card, PayPal Card, KHQR, and Cash on Delivery</p>
               <p>Final totals are calculated securely by the backend.</p>
             </div>
           </div>

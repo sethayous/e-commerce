@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from app.models.cart.cart import Cart
     from app.models.catalog.product import Product
     from app.models.catalog.review import Review
+    from app.models.catalog.wishlist_item import WishlistItem
     from app.models.orders.order import Order
     from app.models.orders.order_fulfillment import OrderFulfillment
 
@@ -78,6 +79,11 @@ class User(TimestampMixin, Base):
     )
     reviews: Mapped[list["Review"]] = relationship(
         back_populates="user",
+        passive_deletes=True,
+    )
+    wishlist_items: Mapped[list["WishlistItem"]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
         passive_deletes=True,
     )
     refresh_tokens: Mapped[list["RefreshToken"]] = relationship(

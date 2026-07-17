@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useEffect } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import {
@@ -13,12 +13,14 @@ import {
   Minus,
   Plus,
   Store,
+  Heart,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { useCartStore } from "@/src/store/cart-store";
-import { useIsAuthenticated } from "@/src/store/auth-store";
+import { useIsAuthenticated, useUser } from "@/src/store/auth-store";
 import { api, resolveMediaUrl } from "@/src/lib/api-client";
 import type { ProductDetail, ProductVariant } from "@/src/types/api";
+import { useWishlistToggle } from "@/src/hooks/use-wishlist";
 
 interface Props {
   product: ProductDetail;
@@ -37,7 +39,9 @@ export function ProductDetailClient({ product }: Props) {
   const [isAdding, setIsAdding] = useState(false);
 
   const isAuthenticated = useIsAuthenticated();
+  const user = useUser();
   const addItem = useCartStore((s) => s.addItem);
+  const wishlist = useWishlistToggle(product.id);
 
   const images = useMemo(
     () => [...product.images].sort((a, b) => a.sort_order - b.sort_order),
@@ -84,6 +88,32 @@ export function ProductDetailClient({ product }: Props) {
       toast.error(error instanceof Error ? error.message : "Failed to add to cart");
     } finally {
       setIsAdding(false);
+    }
+  }
+
+  async function handleWishlist() {
+    if (!isAuthenticated) {
+      toast.error("Please sign in to save items to your wishlist");
+      return;
+    }
+    if (user?.role !== "customer") {
+      toast.error("Wishlists are available to customer accounts");
+      return;
+    }
+
+    const next = !wishlist.isWishlisted;
+    try {
+      await wishlist.toggle();
+      if (next) {
+        void api.analytics
+          .track("wishlist", product.id, undefined, true)
+          .catch(() => undefined);
+      }
+      toast.success(next ? "Saved to wishlist" : "Removed from wishlist");
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Unable to update wishlist",
+      );
     }
   }
 
@@ -310,6 +340,31 @@ export function ProductDetailClient({ product }: Props) {
             <ShoppingCart className="w-5 h-5" />
             {isAdding ? "Adding…" : "Add to Cart"}
           </button>
+
+          {(!isAuthenticated || user?.role === "customer") && (
+            <button
+              type="button"
+              onClick={() => void handleWishlist()}
+              disabled={wishlist.isUpdating}
+              aria-label={
+                wishlist.isWishlisted
+                  ? "Remove from wishlist"
+                  : "Save to wishlist"
+              }
+              className={`flex items-center justify-center gap-2 rounded-xl border px-4 font-semibold transition-colors disabled:opacity-60 ${
+                wishlist.isWishlisted
+                  ? "border-red-200 bg-red-50 text-red-600 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300"
+                  : "border-gray-200 text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
+              }`}
+            >
+              <Heart
+                className={`h-5 w-5 ${wishlist.isWishlisted ? "fill-current" : ""}`}
+              />
+              <span className="hidden xl:inline">
+                {wishlist.isWishlisted ? "Saved" : "Save"}
+              </span>
+            </button>
+          )}
         </div>
 
         {/* SKU */}

@@ -53,6 +53,11 @@ from .refresh_token import RefreshTokenSessionResponse
 from .review import ReviewCreateRequest, ReviewResponse, ReviewUpdateRequest
 from .shipment import ShipmentCreateRequest, ShipmentResponse, ShipmentUpdateRequest
 from .user import UserResponse
+from .wishlist import (
+    WishlistIdsResponse,
+    WishlistItemResponse,
+    WishlistProductResponse,
+)
 
 __all__ = [
     "AddressCreateRequest",
@@ -112,4 +117,7 @@ __all__ = [
     "InventoryUpdateRequest",
     "InventoryAdjustmentRequest",
     "InventoryTransactionResponse",
+    "WishlistIdsResponse",
+    "WishlistItemResponse",
+    "WishlistProductResponse",
 ]

@@ -7,9 +7,10 @@ import { useRouter } from "next/navigation";
 import { ShoppingCart, Star, Heart } from "lucide-react";
 import toast from "react-hot-toast";
 import { useCartStore } from "@/src/store/cart-store";
-import { useIsAuthenticated } from "@/src/store/auth-store";
+import { useIsAuthenticated, useUser } from "@/src/store/auth-store";
 import { api, resolveMediaUrl } from "@/src/lib/api";
 import type { ProductListItem } from "@/src/types/api";
+import { useWishlistToggle } from "@/src/hooks/use-wishlist";
 
 interface ProductCardProps {
   product: ProductListItem;
@@ -18,9 +19,10 @@ interface ProductCardProps {
 
 export function ProductCard({ product, priority = false }: ProductCardProps) {
   const [isAdding, setIsAdding] = useState(false);
-  const [isWishlisted, setIsWishlisted] = useState(false);
   const addItem = useCartStore((s) => s.addItem);
   const isAuthenticated = useIsAuthenticated();
+  const user = useUser();
+  const wishlist = useWishlistToggle(product.id);
   const router = useRouter();
 
   const price = parseFloat(product.sale_price ?? product.base_price);
@@ -69,20 +71,32 @@ export function ProductCard({ product, priority = false }: ProductCardProps) {
     }
   }
 
-  function handleWishlist(e: React.MouseEvent) {
+  async function handleWishlist(e: React.MouseEvent) {
     e.preventDefault();
+    e.stopPropagation();
     if (!isAuthenticated) {
       toast.error("Please sign in to save items to your wishlist");
       return;
     }
-    const next = !isWishlisted;
-    setIsWishlisted(next);
-    if (next) {
-      void api.analytics
-        .track("wishlist", product.id, undefined, true)
-        .catch(() => undefined);
+    if (user?.role !== "customer") {
+      toast.error("Wishlists are available to customer accounts");
+      return;
     }
-    toast.success(next ? "Added to wishlist" : "Removed from wishlist");
+
+    const next = !wishlist.isWishlisted;
+    try {
+      await wishlist.toggle();
+      if (next) {
+        void api.analytics
+          .track("wishlist", product.id, undefined, true)
+          .catch(() => undefined);
+      }
+      toast.success(next ? "Added to wishlist" : "Removed from wishlist");
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Unable to update wishlist",
+      );
+    }
   }
 
   return (
@@ -123,15 +137,22 @@ export function ProductCard({ product, priority = false }: ProductCardProps) {
           </span>
         )}
         {/* Wishlist */}
-        <button
-          onClick={handleWishlist}
-          className="absolute top-2 right-2 w-8 h-8 rounded-full bg-white dark:bg-gray-800 shadow flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
-          aria-label="Add to wishlist"
-        >
-          <Heart
-            className={`w-4 h-4 transition-colors ${isWishlisted ? "fill-red-500 text-red-500" : "text-gray-400"}`}
-          />
-        </button>
+        {(!isAuthenticated || user?.role === "customer") && (
+          <button
+            onClick={(event) => void handleWishlist(event)}
+            disabled={wishlist.isUpdating}
+            className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-white shadow transition-all hover:scale-105 disabled:opacity-60 sm:opacity-0 sm:group-hover:opacity-100 dark:bg-gray-800"
+            aria-label={
+              wishlist.isWishlisted
+                ? `Remove ${product.name} from wishlist`
+                : `Add ${product.name} to wishlist`
+            }
+          >
+            <Heart
+              className={`w-4 h-4 transition-colors ${wishlist.isWishlisted ? "fill-red-500 text-red-500" : "text-gray-400"}`}
+            />
+          </button>
+        )}
         {/* Quick add */}
         <div className="absolute inset-x-0 bottom-0 p-2 translate-y-full group-hover:translate-y-0 transition-transform duration-200">
           <button

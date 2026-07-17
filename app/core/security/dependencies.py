@@ -125,6 +125,10 @@ VendorUser = Annotated[
         )
     ),
 ]
+CustomerUser = Annotated[
+    User,
+    Depends(require_roles(UserRole.CUSTOMER)),
+]
 SuperAdminUser = Annotated[
     User,
     Depends(require_roles(UserRole.SUPER_ADMIN)),

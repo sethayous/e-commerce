@@ -18,6 +18,7 @@ from app.api.recommendations.router import router as recommendations_router
 from app.api.reviews.router import router as reviews_router
 from app.api.users.router import router as users_router
 from app.api.vendor.router import router as vendor_router
+from app.api.wishlist.router import router as wishlist_router
 
 api_router = APIRouter()
 for child_router in (
@@ -35,6 +36,7 @@ for child_router in (
     recommendations_router,
     analytics_router,
     chatbot_router,
+    wishlist_router,
     vendor_router,
     admin_router,
 ):

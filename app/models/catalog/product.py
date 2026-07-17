@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from app.models.catalog.product_image import ProductImage
     from app.models.catalog.product_variant import ProductVariant
     from app.models.catalog.review import Review
+    from app.models.catalog.wishlist_item import WishlistItem
     from app.models.orders.order_item import OrderItem
 
 
@@ -112,6 +113,10 @@ class Product(TimestampMixin, Base):
     order_items: Mapped[list["OrderItem"]] = relationship(back_populates="product")
     behavior_events: Mapped[list["BehaviorEvent"]] = relationship(
         back_populates="product"
+    )
+    wishlist_items: Mapped[list["WishlistItem"]] = relationship(
+        back_populates="product",
+        passive_deletes=True,
     )
     vendor: Mapped["User"] = relationship(
         foreign_keys=[vendor_id], back_populates="products"
