@@ -21,7 +21,7 @@ from pydantic import (
 )
 
 from app.models.enums.order import OrderStatus
-from app.models.enums.payment import PaymentProvider
+from app.models.enums.payment import PaymentProvider, PaymentStatus
 
 
 class ProfileUpdateRequest(BaseModel):
@@ -116,13 +116,21 @@ class RefundPaymentRequest(BaseModel):
     amount: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=2)
 
 
+class AbaPaymentSubmissionResponse(BaseModel):
+    order_id: UUID
+    submitted_at: datetime
+    fulfillment_count: int
+
+
 class OrderStatusRequest(BaseModel):
     status: OrderStatus
 
 
 class VendorOrderStatusUpdateResponse(BaseModel):
     id: UUID
+    fulfillment_id: UUID
     status: OrderStatus
+    payment_status: PaymentStatus
 
 
 class ReviewSubmissionRequest(BaseModel):
@@ -227,6 +235,21 @@ class VendorProductSummary(BaseModel):
     low_stock: int
 
 
+class VendorStoreProfileResponse(BaseModel):
+    id: UUID
+    username: str
+    full_name: str
+    avatar_url: str | None = None
+    aba_qr_url: str | None = None
+
+
+class VendorPaymentConfirmationResponse(BaseModel):
+    order_id: UUID
+    fulfillment_id: UUID
+    status: OrderStatus
+    payment_status: PaymentStatus
+
+
 class VendorDashboardResponse(BaseModel):
     revenue: VendorRevenueSummary
     orders: VendorOrderSummary
@@ -261,8 +284,12 @@ class VendorOrderItemResponse(BaseModel):
 
 class VendorOrderResponse(BaseModel):
     id: UUID
+    fulfillment_id: UUID
     order_number: str
     status: OrderStatus
+    payment_status: PaymentStatus
+    payment_provider: PaymentProvider | None = None
+    payment_submitted_at: datetime | None = None
     vendor_total: Decimal
     total_amount: Decimal
     shipping_address: dict[str, Any]

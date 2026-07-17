@@ -1,4 +1,5 @@
 import type {
+  AbaPaymentSubmissionResponse,
   Payment,
   PaymentCompletionRequest,
   PaymentInitiationResponse,
@@ -19,4 +20,9 @@ export const paymentsApi = {
     }),
   forOrder: (orderId: string) =>
     apiFetch<Payment>(`/payments/orders/${orderId}`),
+  markAbaSubmitted: (orderId: string) =>
+    apiFetch<AbaPaymentSubmissionResponse>(
+      `/payments/orders/${orderId}/aba-submitted`,
+      { method: "POST" },
+    ),
 };

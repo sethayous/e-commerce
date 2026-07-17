@@ -2,6 +2,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   getOrderSummary,
+  confirmVendorAbaPayment,
   getVendorOrders,
   updateVendorOrderStatus,
 } from "@/src/lib/api/vendor";
@@ -42,6 +43,23 @@ export function useUpdateVendorOrderStatus() {
       orderId: string;
       status: OrderStatus;
     }) => updateVendorOrderStatus(orderId, status),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["vendor", "orders"] }),
+        queryClient.invalidateQueries({ queryKey: ["vendor", "dashboard"] }),
+        queryClient.invalidateQueries({
+          queryKey: ["vendor", "orders", "summary"],
+        }),
+      ]);
+    },
+  });
+}
+
+export function useConfirmVendorAbaPayment() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (orderId: string) => confirmVendorAbaPayment(orderId),
     onSuccess: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["vendor", "orders"] }),

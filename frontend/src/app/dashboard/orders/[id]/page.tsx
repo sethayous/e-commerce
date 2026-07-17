@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
+import toast from "react-hot-toast";
 import { api } from "@/src/lib/api-client";
 import { resolveMediaUrl } from "@/src/lib/api/client";
 import {
@@ -22,6 +23,8 @@ import {
   WalletCards,
   ExternalLink,
   CalendarDays,
+  LoaderCircle,
+  QrCode,
 } from "lucide-react";
 
 // ── Status timeline ───────────────────────────────────────────────────────────
@@ -64,6 +67,7 @@ export default function OrderDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  const [markingAbaSubmitted, setMarkingAbaSubmitted] = useState(false);
   const orderStatus = order?.status;
 
   useEffect(() => {
@@ -116,6 +120,26 @@ export default function OrderDetailPage() {
     }
   }
 
+  async function handleMarkAbaSubmitted() {
+    setMarkingAbaSubmitted(true);
+    try {
+      await api.payments.markAbaSubmitted(orderId);
+      const updated = await api.orders.get(orderId);
+      setOrder(updated);
+      toast.success(
+        "Payment submission recorded. Each vendor will verify their own ABA receipt.",
+      );
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Could not record your ABA payment submission.",
+      );
+    } finally {
+      setMarkingAbaSubmitted(false);
+    }
+  }
+
   if (!hasHydrated || !isAuthenticated) return <OrderDetailSkeleton />;
   if (loading) return <OrderDetailSkeleton />;
   if (error || !order)
@@ -137,8 +161,13 @@ export default function OrderDetailPage() {
       </div>
     );
 
-  const currentStep = getStepIndex(order.status);
-  const isCancellable = ["pending", "confirmed"].includes(order.status);
+  const isCancellable =
+    ["pending", "confirmed"].includes(order.status) &&
+    payment?.status !== "succeeded" &&
+    payment?.status !== "partially_refunded" &&
+    order.fulfillments.every((fulfillment) =>
+      ["pending", "confirmed", "cancelled"].includes(fulfillment.status),
+    );
   const isCancelled = order.status === "cancelled";
   const isDelivered = order.status === "delivered";
 
@@ -201,54 +230,94 @@ export default function OrderDetailPage() {
         </div>
       </div>
 
-      {/* ── Status timeline ─────────────────────────────────────────── */}
+      {/* Each vendor controls only its own fulfillment status. */}
       {!isCancelled && (
-        <div className="bg-white dark:bg-gray-900 rounded-xl border border-gray-100 dark:border-gray-800 p-6">
-          <h2 className="font-semibold text-gray-900 dark:text-white mb-6">
-            Order Progress
+        <div className="space-y-4">
+          <h2 className="font-semibold text-gray-900 dark:text-white">
+            Store fulfillment progress
           </h2>
-          <div className="relative">
-            {/* Connector line */}
-            <div className="absolute top-5 left-5 right-5 h-0.5 bg-gray-100 dark:bg-gray-800" />
-            <div
-              className="absolute top-5 left-5 h-0.5 bg-brand-500 transition-all duration-700"
-              style={{
-                width: `${(currentStep / (STATUS_STEPS.length - 1)) * (100 - 100 / STATUS_STEPS.length)}%`,
-              }}
-            />
-            <div className="relative flex justify-between">
-              {STATUS_STEPS.map((step, i) => {
-                const Icon = step.icon;
-                const isCompleted = i <= currentStep;
-                const isCurrent = i === currentStep;
-                return (
-                  <div
-                    key={step.key}
-                    className="flex flex-col items-center gap-2 w-16"
-                  >
-                    <div
-                      className={`w-10 h-10 rounded-full flex items-center justify-center transition-all ${
-                        isCompleted
-                          ? "bg-brand-500 text-white shadow-md shadow-brand-200 dark:shadow-brand-900"
-                          : "bg-gray-100 dark:bg-gray-800 text-gray-400"
-                      } ${isCurrent ? "ring-4 ring-brand-100 dark:ring-brand-900" : ""}`}
+          {order.fulfillments.map((fulfillment) => {
+            const currentStep = getStepIndex(fulfillment.status);
+            return (
+              <section
+                key={fulfillment.id}
+                className="rounded-xl border border-gray-100 bg-white p-6 dark:border-gray-800 dark:bg-gray-900"
+              >
+                <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <Link
+                      href={`/stores/${fulfillment.vendor_username}`}
+                      className="font-semibold text-gray-900 hover:text-brand-600 dark:text-white"
                     >
-                      <Icon className="w-4 h-4" />
-                    </div>
-                    <span
-                      className={`text-xs text-center leading-tight ${
-                        isCompleted
-                          ? "text-gray-900 dark:text-white font-medium"
-                          : "text-gray-400"
-                      }`}
-                    >
-                      {step.label}
-                    </span>
+                      {fulfillment.vendor_name}
+                    </Link>
+                    <p className="mt-1 text-xs text-gray-500">
+                      {fulfillment.items
+                        .map((item) => item.product_name)
+                        .join(", ")}
+                    </p>
+                    <p className="mt-1 text-xs capitalize text-gray-400">
+                      Payment: {fulfillment.payment_status.replaceAll("_", " ")}
+                    </p>
                   </div>
-                );
-              })}
-            </div>
-          </div>
+                  <div className="text-right">
+                    <span
+                      className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold capitalize ${STATUS_COLORS[fulfillment.status] ?? STATUS_COLORS.pending}`}
+                    >
+                      {fulfillment.status}
+                    </span>
+                    <p className="mt-1 text-sm font-bold text-gray-900 dark:text-white">
+                      ${Number(fulfillment.total_amount).toFixed(2)}
+                    </p>
+                  </div>
+                </div>
+                <div className="relative">
+                  <div className="absolute left-5 right-5 top-5 h-0.5 bg-gray-100 dark:bg-gray-800" />
+                  <div
+                    className="absolute left-5 top-5 h-0.5 bg-brand-500 transition-all duration-700"
+                    style={{
+                      width: `${
+                        (currentStep / (STATUS_STEPS.length - 1)) *
+                        (100 - 100 / STATUS_STEPS.length)
+                      }%`,
+                    }}
+                  />
+                  <div className="relative flex justify-between">
+                    {STATUS_STEPS.map((step, index) => {
+                      const Icon = step.icon;
+                      const completed = index <= currentStep;
+                      const current = index === currentStep;
+                      return (
+                        <div
+                          key={step.key}
+                          className="flex w-16 flex-col items-center gap-2"
+                        >
+                          <div
+                            className={`flex h-10 w-10 items-center justify-center rounded-full transition-all ${
+                              completed
+                                ? "bg-brand-500 text-white shadow-md shadow-brand-200 dark:shadow-brand-900"
+                                : "bg-gray-100 text-gray-400 dark:bg-gray-800"
+                            } ${current ? "ring-4 ring-brand-100 dark:ring-brand-900" : ""}`}
+                          >
+                            <Icon className="h-4 w-4" />
+                          </div>
+                          <span
+                            className={`text-center text-xs leading-tight ${
+                              completed
+                                ? "font-medium text-gray-900 dark:text-white"
+                                : "text-gray-400"
+                            }`}
+                          >
+                            {step.label}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </section>
+            );
+          })}
         </div>
       )}
 
@@ -360,6 +429,74 @@ export default function OrderDetailPage() {
                   />
                 )}
               </dl>
+
+              {payment.provider === "aba_payway" && (
+                <div className="mt-5 border-t border-gray-100 pt-5 dark:border-gray-800">
+                  <div className="mb-3 flex items-center gap-2">
+                    <QrCode className="h-4 w-4 text-brand-500" />
+                    <p className="text-sm font-semibold text-gray-900 dark:text-white">
+                      Vendor ABA KHQR payments
+                    </p>
+                  </div>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    {order.fulfillments.map((fulfillment) => (
+                      <div
+                        key={fulfillment.id}
+                        className="rounded-xl border border-gray-100 p-3 dark:border-gray-800"
+                      >
+                        <Link
+                          href={`/stores/${fulfillment.vendor_username}`}
+                          className="text-sm font-semibold text-gray-900 hover:text-brand-600 dark:text-white"
+                        >
+                          {fulfillment.vendor_name}
+                        </Link>
+                        {fulfillment.aba_qr_url ? (
+                          <div className="relative mx-auto mt-3 aspect-square w-full max-w-48 overflow-hidden rounded-lg bg-white p-2">
+                            <Image
+                              src={resolveMediaUrl(fulfillment.aba_qr_url)}
+                              alt={`${fulfillment.vendor_name} ABA KHQR`}
+                              fill
+                              sizes="192px"
+                              className="object-contain p-2"
+                            />
+                          </div>
+                        ) : (
+                          <p className="mt-3 text-xs text-red-500">
+                            This store has not configured ABA KHQR.
+                          </p>
+                        )}
+                        <p className="mt-3 text-center text-lg font-bold text-gray-900 dark:text-white">
+                          USD {Number(fulfillment.total_amount).toFixed(2)}
+                        </p>
+                        <p className="mt-1 text-center text-xs capitalize text-gray-500">
+                          {fulfillment.payment_status === "succeeded"
+                            ? "Vendor verified payment"
+                            : fulfillment.payment_submitted_at
+                              ? "Marked sent — awaiting vendor verification"
+                              : "Awaiting payment"}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                  {order.fulfillments.some(
+                    (fulfillment) =>
+                      fulfillment.payment_status !== "succeeded" &&
+                      !fulfillment.payment_submitted_at,
+                  ) && (
+                    <button
+                      type="button"
+                      onClick={() => void handleMarkAbaSubmitted()}
+                      disabled={markingAbaSubmitted}
+                      className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-brand-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-600 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {markingAbaSubmitted && (
+                        <LoaderCircle className="h-4 w-4 animate-spin" />
+                      )}
+                      I have completed the ABA payments
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           )}
 

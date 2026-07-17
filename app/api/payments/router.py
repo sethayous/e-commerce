@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Header, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.contracts import (
+    AbaPaymentSubmissionResponse,
     PaymentCompletionRequest,
     PaymentProcessRequest,
     RefundPaymentRequest,
@@ -46,6 +47,7 @@ async def process_payment(
             fields=action.fields,
             client_secret=action.client_secret,
             client_token=action.client_token,
+            vendor_qr_payments=action.vendor_qr_payments,
         ),
     )
 
@@ -62,6 +64,30 @@ async def complete_payment(
         payload.provider,
         payload.provider_payment_id,
     )
+
+
+@router.post(
+    "/orders/{order_id}/aba-submitted",
+    response_model=AbaPaymentSubmissionResponse,
+)
+async def mark_aba_payment_submitted(
+    order_id: UUID,
+    current_user: CurrentUser,
+    db: AsyncSession = Depends(get_db),
+):
+    order = await OrderService(db).mark_aba_payments_submitted(
+        order_id, current_user.id
+    )
+    submitted_times = [
+        fulfillment.payment_submitted_at
+        for fulfillment in order.fulfillments
+        if fulfillment.payment_submitted_at is not None
+    ]
+    return {
+        "order_id": order.id,
+        "submitted_at": max(submitted_times),
+        "fulfillment_count": len(submitted_times),
+    }
 
 
 @router.get("/orders/{order_id}", response_model=PaymentResponse)

@@ -22,7 +22,9 @@ export type LoginRequest = Schema["LoginRequest"];
 export type RefreshRequest = Schema["RefreshRequest"];
 export type TokenResponse = Schema["TokenResponse"];
 export type UserRole = Schema["UserRole"];
-export type UserResponse = Schema["UserResponse"];
+export type UserResponse = Schema["UserResponse"] & {
+  aba_qr_url?: string | null;
+};
 export type ProfileUpdateRequest = Schema["ProfileUpdateRequest"];
 export type ChangePasswordRequest = Schema["ChangePasswordRequest"];
 export type RefreshTokenSession = Schema["RefreshTokenSessionResponse"];
@@ -114,14 +116,34 @@ export interface ShippingAddress {
 
 // Orders, payments and logistics
 export type OrderStatus = Schema["OrderStatus"];
+export type PaymentStatus = Schema["PaymentStatus"];
 export type OrderItem = Schema["OrderItemResponse"] & {
+  vendor_id: string;
+  fulfillment_id: string;
   product_image_url?: string | null;
 };
+export interface OrderFulfillment {
+  id: string;
+  vendor_id: string;
+  vendor_name: string;
+  vendor_username: string;
+  vendor_avatar_url?: string | null;
+  aba_qr_url?: string | null;
+  status: OrderStatus;
+  payment_status: PaymentStatus;
+  payment_submitted_at?: string | null;
+  payment_confirmed_at?: string | null;
+  subtotal: string;
+  shipping_amount: string;
+  total_amount: string;
+  items: OrderItem[];
+}
 export type OrderResponse = Omit<
   Schema["OrderResponse"],
   "items" | "shipping_address"
 > & {
   items: OrderItem[];
+  fulfillments: OrderFulfillment[];
   shipping_address: ShippingAddress;
 };
 export type Payment = Schema["PaymentResponse"];
@@ -139,17 +161,40 @@ export interface PaymentCompletionRequest {
 }
 
 export interface PaymentAction {
-  type: "none" | "redirect" | "form" | "embedded" | "paypal_card";
+  type:
+    | "none"
+    | "redirect"
+    | "form"
+    | "embedded"
+    | "paypal_card"
+    | "vendor_qr";
   url?: string | null;
   method: "GET" | "POST";
   fields?: Record<string, string> | null;
   client_secret?: string | null;
   client_token?: string | null;
+  vendor_qr_payments?: VendorQrPayment[] | null;
+}
+
+export interface VendorQrPayment {
+  fulfillment_id: string;
+  vendor_id: string;
+  vendor_name: string;
+  vendor_username: string;
+  qr_url: string;
+  amount: string;
+  currency: string;
 }
 
 export interface PaymentInitiationResponse {
   payment: Payment;
   action: PaymentAction;
+}
+
+export interface AbaPaymentSubmissionResponse {
+  order_id: string;
+  submitted_at: string;
+  fulfillment_count: number;
 }
 
 export type Shipment = Schema["ShipmentResponse"];

@@ -18,4 +18,5 @@ class UserResponse(BaseModel):
     is_active: bool
     is_email_verified: bool
     avatar_url: str | None = None
+    aba_qr_url: str | None = None
     created_at: datetime
