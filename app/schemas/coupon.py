@@ -106,3 +106,18 @@ class CouponResponse(BaseModel):
     updated_by: UUID | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class CouponPublicResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    code: str
+    description: str | None = None
+    discount_type: CouponDiscountType
+    discount_value: Decimal
+    minimum_order_amount: Decimal
+    max_uses: int | None = None
+    current_uses: int
+    starts_at: datetime | None = None
+    expires_at: datetime | None = None

@@ -32,6 +32,7 @@ def _catalog_options(*, include_reviews: bool = False) -> list[ORMOption]:
     options: list[ORMOption] = [
         selectinload(Product.category),
         selectinload(Product.images),
+        selectinload(Product.vendor),
         selectinload(Product.variants).selectinload(ProductVariant.inventory),
     ]
     if include_reviews:

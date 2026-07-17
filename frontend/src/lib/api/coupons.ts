@@ -1,11 +1,14 @@
 import type {
   Coupon,
   CouponCreateRequest,
+  CouponPublic,
   CouponUpdateRequest,
 } from "@/src/types/api";
 import { apiFetch, buildQuery, jsonBody } from "./client";
 
 export const couponsApi = {
+  active: (limit = 100) =>
+    apiFetch<CouponPublic[]>(`/coupons/active${buildQuery({ limit })}`),
   validate: (code: string, subtotal: number) =>
     apiFetch<Record<string, unknown>>(
       `/coupons/validate${buildQuery({ subtotal })}`,

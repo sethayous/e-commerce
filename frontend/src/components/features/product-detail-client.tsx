@@ -2,6 +2,7 @@
 
 import { useMemo, useState, useEffect } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import {
   ShoppingCart,
   Star,
@@ -11,6 +12,7 @@ import {
   Package,
   Minus,
   Plus,
+  Store,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { useCartStore } from "@/src/store/cart-store";
@@ -168,6 +170,39 @@ export function ProductDetailClient({ product }: Props) {
             </div>
           )}
         </div>
+
+        <Link
+          href={`/stores/${encodeURIComponent(product.vendor.username)}`}
+          className="group flex items-center justify-between rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 transition-colors hover:border-brand-300 hover:bg-brand-50 dark:border-gray-700 dark:bg-gray-800/70 dark:hover:border-brand-700 dark:hover:bg-brand-950/30"
+        >
+          <div className="flex min-w-0 items-center gap-3">
+            {product.vendor.avatar_url ? (
+              <Image
+                src={resolveMediaUrl(product.vendor.avatar_url)}
+                alt={product.vendor.full_name}
+                width={44}
+                height={44}
+                unoptimized
+                className="h-11 w-11 rounded-full object-cover"
+              />
+            ) : (
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand-100 text-brand-700 dark:bg-brand-900/40 dark:text-brand-300">
+                <Store className="h-5 w-5" />
+              </span>
+            )}
+            <span className="min-w-0">
+              <span className="block text-xs font-medium uppercase tracking-wide text-gray-400">
+                Sold by
+              </span>
+              <span className="block truncate font-semibold text-gray-900 group-hover:text-brand-700 dark:text-white dark:group-hover:text-brand-300">
+                {product.vendor.full_name}
+              </span>
+            </span>
+          </div>
+          <span className="shrink-0 text-sm font-semibold text-brand-600 dark:text-brand-400">
+            Visit store →
+          </span>
+        </Link>
 
         {/* Price */}
         <div className="flex items-baseline gap-3">
