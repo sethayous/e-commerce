@@ -15,6 +15,7 @@ from app.models.mixins.timestamp import TimestampMixin
 if TYPE_CHECKING:
     from app.models.auth.user import User
     from app.models.marketing.coupon import Coupon
+    from app.models.orders.order_fulfillment import OrderFulfillment
     from app.models.orders.order_item import OrderItem
     from app.models.payments.payment import Payment
     from app.models.shipping.shipment import Shipment
@@ -62,6 +63,9 @@ class Order(TimestampMixin, Base):
 
     user: Mapped["User"] = relationship(back_populates="orders")
     items: Mapped[list["OrderItem"]] = relationship(
+        back_populates="order", cascade="all, delete-orphan"
+    )
+    fulfillments: Mapped[list["OrderFulfillment"]] = relationship(
         back_populates="order", cascade="all, delete-orphan"
     )
     payment: Mapped[Optional["Payment"]] = relationship(

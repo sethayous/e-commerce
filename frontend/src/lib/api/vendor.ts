@@ -7,6 +7,7 @@ import type {
   VendorOrderListResponse,
   VendorProductDetail,
   VendorProductListResponse,
+  VendorStoreProfile,
 } from "@/src/types/vendor";
 import { apiFetch, apiFetchBlob, buildQuery } from "./client";
 
@@ -26,6 +27,23 @@ export const vendorApi = {
     apiFetch<VendorOrderListResponse>(
       `/vendor/orders${buildQuery(params)}`,
     ),
+  profile: () => apiFetch<VendorStoreProfile>("/vendor/profile"),
+  uploadAvatar: (file: File) => {
+    const body = new FormData();
+    body.append("file", file);
+    return apiFetch<VendorStoreProfile>("/vendor/profile/avatar", {
+      method: "POST",
+      body,
+    });
+  },
+  uploadAbaQr: (file: File) => {
+    const body = new FormData();
+    body.append("file", file);
+    return apiFetch<VendorStoreProfile>("/vendor/profile/aba-qr", {
+      method: "POST",
+      body,
+    });
+  },
   orderSummary: () =>
     apiFetch<OrderStatusSummary>("/vendor/orders/summary"),
   updateOrderStatus: (orderId: string, status: OrderStatus) =>
@@ -36,6 +54,13 @@ export const vendorApi = {
         body: JSON.stringify({ status }),
       },
     ),
+  confirmAbaPayment: (orderId: string) =>
+    apiFetch<{
+      order_id: string;
+      fulfillment_id: string;
+      status: OrderStatus;
+      payment_status: string;
+    }>(`/vendor/orders/${orderId}/confirm-aba-payment`, { method: "POST" }),
   products: (
     params: { page?: number; page_size?: number; search?: string } = {},
   ) =>
@@ -54,6 +79,10 @@ export const getMonthlyRevenue = () => vendorApi.monthlyRevenue(12);
 export const getVendorOrders = (pageSize = 20) =>
   vendorApi.orders({ page_size: pageSize });
 export const getOrderSummary = vendorApi.orderSummary;
+export const getVendorProfile = vendorApi.profile;
+export const uploadVendorAvatar = vendorApi.uploadAvatar;
+export const uploadVendorAbaQr = vendorApi.uploadAbaQr;
+export const confirmVendorAbaPayment = vendorApi.confirmAbaPayment;
 export const updateVendorOrderStatus = vendorApi.updateOrderStatus;
 export const getVendorProducts = ({
   search,

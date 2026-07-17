@@ -24,6 +24,7 @@ import { VendorTabs } from "./vendor-tabs";
 import { OverviewTab } from "./overview-tab";
 import { OrdersTab } from "./orders-tab";
 import { ProductsTab } from "./products-tab";
+import { StoreSettingsTab } from "./store-settings-tab";
 
 export function VendorDashboard() {
   const { user, isAuthorized } = useVendorGuard();
@@ -88,6 +89,7 @@ export function VendorDashboard() {
       )}
       {tab === "orders" && <OrdersTab orders={orders} />}
       {tab === "products" && <ProductsTab />}
+      {tab === "store" && <StoreSettingsTab />}
     </div>
   );
 }

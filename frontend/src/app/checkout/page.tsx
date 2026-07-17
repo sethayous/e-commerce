@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import Image from "next/image";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -15,15 +16,18 @@ import {
   Landmark,
   MapPin,
   Package,
+  QrCode,
   WalletCards,
 } from "lucide-react";
 import { useCartStore } from "@/src/store/cart-store";
 import { useHasHydrated, useIsAuthenticated } from "@/src/store/auth-store";
 import { api } from "@/src/lib/api-client";
+import { resolveMediaUrl } from "@/src/lib/api/client";
 import type {
   OrderResponse,
   PaymentAction,
   PaymentProvider,
+  VendorQrPayment,
 } from "@/src/types/api";
 import { StripeEmbeddedCheckout } from "@/src/components/payments/stripe-embedded-checkout";
 import { PayPalCardFields } from "@/src/components/payments/paypal-card-fields";
@@ -55,6 +59,11 @@ type PendingOnlinePayment = {
   provider: Extract<PaymentProvider, "stripe" | "paypal">;
   action: PaymentAction;
   providerPaymentId: string;
+};
+
+type PendingQrPayment = {
+  order: OrderResponse;
+  instructions: VendorQrPayment[];
 };
 
 const STEPS = [
@@ -135,6 +144,9 @@ export default function CheckoutPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [pendingPayment, setPendingPayment] =
     useState<PendingOnlinePayment | null>(null);
+  const [pendingQrPayment, setPendingQrPayment] =
+    useState<PendingQrPayment | null>(null);
+  const [isMarkingQrPaid, setIsMarkingQrPaid] = useState(false);
 
   const cart = useCartStore((state) => state.cart);
   const fetchCart = useCartStore((state) => state.fetchCart);
@@ -273,6 +285,16 @@ export default function CheckoutPage() {
         return;
       }
 
+      if (initiation.action.type === "vendor_qr") {
+        const instructions = initiation.action.vendor_qr_payments ?? [];
+        if (instructions.length === 0) {
+          throw new Error("No vendor ABA KHQR instructions were returned.");
+        }
+        clearCartState();
+        setPendingQrPayment({ order: createdOrder, instructions });
+        return;
+      }
+
       if (initiation.action.type === "redirect") {
         if (!initiation.action.url) {
           throw new Error("The payment provider did not return a checkout URL.");
@@ -351,6 +373,99 @@ export default function CheckoutPage() {
   }, []);
 
   if (!hasHydrated || !isAuthenticated) return null;
+
+  if (pendingQrPayment) {
+    return (
+      <div className="mx-auto max-w-4xl px-4 py-10">
+        <div className="mb-6">
+          <p className="text-sm font-semibold uppercase tracking-wider text-brand-600">
+            Order {pendingQrPayment.order.order_number}
+          </p>
+          <h1 className="mt-1 text-2xl font-bold text-gray-900 dark:text-white">
+            Pay each store with ABA KHQR
+          </h1>
+          <p className="mt-2 text-sm text-gray-500 dark:text-gray-400">
+            This single order contains products from multiple stores. Scan each
+            store&apos;s KHQR and pay the exact amount shown. Each vendor confirms
+            only their own payment and fulfillment.
+          </p>
+        </div>
+
+        <div className="grid gap-5 md:grid-cols-2">
+          {pendingQrPayment.instructions.map((instruction) => (
+            <section
+              key={instruction.fulfillment_id}
+              className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm dark:border-gray-800 dark:bg-gray-900"
+            >
+              <div className="mb-4 flex items-center gap-3">
+                <div className="rounded-xl bg-brand-50 p-2 text-brand-600 dark:bg-brand-900/20">
+                  <QrCode className="h-5 w-5" />
+                </div>
+                <div>
+                  <h2 className="font-semibold text-gray-900 dark:text-white">
+                    {instruction.vendor_name}
+                  </h2>
+                  <Link
+                    href={`/stores/${instruction.vendor_username}`}
+                    className="text-xs text-brand-600 hover:text-brand-700"
+                  >
+                    @{instruction.vendor_username}
+                  </Link>
+                </div>
+              </div>
+              <div className="relative mx-auto aspect-square w-full max-w-72 overflow-hidden rounded-xl border border-gray-200 bg-white p-3">
+                <Image
+                  src={resolveMediaUrl(instruction.qr_url)}
+                  alt={`${instruction.vendor_name} ABA KHQR`}
+                  fill
+                  sizes="288px"
+                  className="object-contain p-3"
+                />
+              </div>
+              <div className="mt-4 rounded-xl bg-gray-50 p-4 text-center dark:bg-gray-800">
+                <p className="text-xs font-medium uppercase tracking-wide text-gray-500">
+                  Pay this store
+                </p>
+                <p className="mt-1 text-3xl font-bold text-gray-900 dark:text-white">
+                  {instruction.currency} {Number(instruction.amount).toFixed(2)}
+                </p>
+              </div>
+            </section>
+          ))}
+        </div>
+
+        <div className="mt-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-300">
+          After paying, keep your ABA receipts. The order remains pending for
+          each store until that vendor verifies the incoming payment.
+        </div>
+        <div className="mt-6 flex justify-end">
+          <button
+            type="button"
+            disabled={isMarkingQrPaid}
+            onClick={async () => {
+              setIsMarkingQrPaid(true);
+              try {
+                await api.payments.markAbaSubmitted(pendingQrPayment.order.id);
+                toast.success("Payment submission recorded. Each vendor will verify their own receipt.");
+                router.push(`/dashboard/orders/${pendingQrPayment.order.id}`);
+              } catch (error) {
+                toast.error(
+                  error instanceof Error
+                    ? error.message
+                    : "Could not record your ABA payment submission.",
+                );
+              } finally {
+                setIsMarkingQrPaid(false);
+              }
+            }}
+            className="rounded-xl bg-brand-500 px-5 py-3 text-sm font-semibold text-white hover:bg-brand-600 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {isMarkingQrPaid ? "Recording…" : "I have completed the payments"}
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (pendingPayment) {
     return (
@@ -545,7 +660,7 @@ export default function CheckoutPage() {
 
                 {selectedPayment !== "cod" && (
                   <p className="rounded-xl bg-blue-50 px-4 py-3 text-xs text-blue-700 dark:bg-blue-900/20 dark:text-blue-300">
-                    Stripe and PayPal card fields will open securely inside this checkout. ABA PayWay continues through its signed payment page.
+                    Stripe and PayPal card fields open securely inside this checkout. ABA shows each vendor’s uploaded KHQR and exact allocated amount.
                   </p>
                 )}
 
@@ -608,7 +723,11 @@ export default function CheckoutPage() {
                   disabled={isSubmitting}
                   className="w-full flex items-center justify-center gap-2 bg-green-600 hover:bg-green-700 disabled:bg-green-400 text-white font-bold py-4 px-6 rounded-xl transition-colors text-base"
                 >
-                  {isSubmitting ? "Processing…" : selectedPayment === "cod" ? "Place Order" : "Continue to Secure Card Payment"}
+                  {isSubmitting ? "Processing…" : selectedPayment === "cod"
+                    ? "Place Order"
+                    : selectedPayment === "aba_payway"
+                      ? "Place Order & Show KHQR"
+                      : "Continue to Secure Card Payment"}
                 </button>
                 <p className="text-xs text-center text-gray-400">
                   The backend calculates the final total, reserves inventory, and verifies online payments before confirming the order.

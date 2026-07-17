@@ -92,15 +92,19 @@ describe("API client", () => {
     });
   });
 
-  it("resolves backend-relative media paths against the API origin", async () => {
+  it("keeps backend media on the same-origin static proxy", async () => {
     const { resolveMediaUrl } = await import("@/src/lib/api-client");
 
     expect(resolveMediaUrl("/static/products/item.jpg")).toBe(
-      "http://localhost:3000/static/products/item.jpg",
+      "/static/products/item.jpg",
     );
+    expect(
+      resolveMediaUrl("http://localhost:3000/static/profiles/vendor.jpg"),
+    ).toBe("/static/profiles/vendor.jpg");
     expect(resolveMediaUrl("https://cdn.example.com/item.jpg")).toBe(
       "https://cdn.example.com/item.jpg",
     );
+    expect(resolveMediaUrl(null)).toBe("/placeholder-product.png");
   });
 
   it("omits empty query parameters", async () => {

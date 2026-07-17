@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from app.models.catalog.product import Product
     from app.models.catalog.review import Review
     from app.models.orders.order import Order
+    from app.models.orders.order_fulfillment import OrderFulfillment
 
 
 class User(TimestampMixin, Base):
@@ -47,6 +48,7 @@ class User(TimestampMixin, Base):
         Boolean, default=False, nullable=False
     )
     avatar_url: Mapped[Optional[str]] = mapped_column(String(500))
+    aba_qr_url: Mapped[Optional[str]] = mapped_column(String(500))
     last_login_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
 
     # ── relationships ─────────────────────────────────────────────────────────
@@ -55,6 +57,12 @@ class User(TimestampMixin, Base):
     )
     orders: Mapped[list["Order"]] = relationship(
         back_populates="user",
+        passive_deletes=True,
+    )
+
+    order_fulfillments: Mapped[list["OrderFulfillment"]] = relationship(
+        foreign_keys="OrderFulfillment.vendor_id",
+        back_populates="vendor",
         passive_deletes=True,
     )
 

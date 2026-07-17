@@ -16,7 +16,9 @@ from app.models.enums.order import OrderStatus
 from app.models.enums.user import UserRole
 from app.models.inventory.inventory import Inventory
 from app.models.orders.order import Order
+from app.models.orders.order_fulfillment import OrderFulfillment
 from app.models.orders.order_item import OrderItem
+from app.models.payments.payment import Payment
 
 _REVENUE_STATUSES = {
     OrderStatus.CONFIRMED,
@@ -299,14 +301,14 @@ class ReportingRepository:
         result = await self._db.execute(
             select(
                 expression.label("period"),
-                func.count(distinct(Order.id)).label("orders"),
+                func.count(distinct(OrderFulfillment.id)).label("orders"),
                 func.coalesce(func.sum(OrderItem.total_price), 0).label("revenue"),
             )
-            .join(OrderItem, OrderItem.order_id == Order.id)
-            .join(Product, Product.id == OrderItem.product_id)
+            .join(OrderFulfillment, OrderFulfillment.order_id == Order.id)
+            .join(OrderItem, OrderItem.fulfillment_id == OrderFulfillment.id)
             .where(
-                Product.vendor_id == vendor_id,
-                Order.status.in_(_REVENUE_STATUSES),
+                OrderFulfillment.vendor_id == vendor_id,
+                OrderFulfillment.status.in_(_REVENUE_STATUSES),
                 Order.created_at >= since,
             )
             .group_by(expression)
@@ -326,26 +328,20 @@ class ReportingRepository:
 
     async def vendor_order_status_counts(self, vendor_id: UUID) -> dict[str, int]:
         result = await self._db.execute(
-            select(Order.status, func.count(distinct(Order.id)))
-            .join(OrderItem, OrderItem.order_id == Order.id)
-            .join(Product, Product.id == OrderItem.product_id)
-            .where(Product.vendor_id == vendor_id)
-            .group_by(Order.status)
+            select(OrderFulfillment.status, func.count(OrderFulfillment.id))
+            .where(OrderFulfillment.vendor_id == vendor_id)
+            .group_by(OrderFulfillment.status)
         )
         counts = {status.value: 0 for status in OrderStatus}
-        for order_status, count in result.all():
-            counts[order_status.value] = int(count or 0)
+        for fulfillment_status, count in result.all():
+            counts[fulfillment_status.value] = int(count or 0)
         return counts
 
     async def vendor_has_order(self, vendor_id: UUID, order_id: UUID) -> bool:
-        """Return whether an order contains at least one product owned by a vendor."""
-
         count = await self._db.scalar(
-            select(func.count(OrderItem.id))
-            .join(Product, Product.id == OrderItem.product_id)
-            .where(
-                OrderItem.order_id == order_id,
-                Product.vendor_id == vendor_id,
+            select(func.count(OrderFulfillment.id)).where(
+                OrderFulfillment.order_id == order_id,
+                OrderFulfillment.vendor_id == vendor_id,
             )
         )
         return bool(count)
@@ -358,30 +354,30 @@ class ReportingRepository:
         page_size: int = 20,
         status: OrderStatus | None = None,
     ) -> dict:
-        filters = [Product.vendor_id == vendor_id]
+        filters = [OrderFulfillment.vendor_id == vendor_id]
         if status is not None:
-            filters.append(Order.status == status)
+            filters.append(OrderFulfillment.status == status)
         total = int(
             await self._db.scalar(
-                select(func.count(distinct(Order.id)))
-                .join(OrderItem, OrderItem.order_id == Order.id)
-                .join(Product, Product.id == OrderItem.product_id)
-                .where(*filters)
+                select(func.count(OrderFulfillment.id)).where(*filters)
             )
             or 0
         )
         id_result = await self._db.execute(
-            select(Order.id, Order.created_at)
-            .join(OrderItem, OrderItem.order_id == Order.id)
-            .join(Product, Product.id == OrderItem.product_id)
+            select(
+                OrderFulfillment.id,
+                OrderFulfillment.order_id,
+                Order.created_at,
+            )
+            .join(Order, Order.id == OrderFulfillment.order_id)
             .where(*filters)
-            .group_by(Order.id, Order.created_at)
             .order_by(Order.created_at.desc())
             .offset((page - 1) * page_size)
             .limit(page_size)
         )
-        order_ids = [row.id for row in id_result]
-        if not order_ids:
+        selected = list(id_result.all())
+        fulfillment_ids = [row.id for row in selected]
+        if not fulfillment_ids:
             return {
                 "items": [],
                 "total": total,
@@ -390,31 +386,34 @@ class ReportingRepository:
                 "pages": (total + page_size - 1) // page_size,
             }
         result = await self._db.execute(
-            select(Order, OrderItem)
-            .join(OrderItem, OrderItem.order_id == Order.id)
-            .join(Product, Product.id == OrderItem.product_id)
-            .where(Order.id.in_(order_ids), Product.vendor_id == vendor_id)
+            select(Order, OrderFulfillment, OrderItem, Payment.provider)
+            .join(OrderFulfillment, OrderFulfillment.order_id == Order.id)
+            .join(OrderItem, OrderItem.fulfillment_id == OrderFulfillment.id)
+            .outerjoin(Payment, Payment.order_id == Order.id)
+            .where(OrderFulfillment.id.in_(fulfillment_ids))
             .order_by(Order.created_at.desc(), OrderItem.id)
         )
         grouped: dict[UUID, dict] = {}
-        for order, item in result.all():
+        for order, fulfillment, item, payment_provider in result.all():
             entry = grouped.setdefault(
-                order.id,
+                fulfillment.id,
                 {
                     "id": order.id,
+                    "fulfillment_id": fulfillment.id,
                     "order_number": order.order_number,
-                    "status": order.status,
-                    "vendor_total": Decimal("0.00"),
-                    "total_amount": Decimal("0.00"),
+                    "status": fulfillment.status,
+                    "payment_status": fulfillment.payment_status,
+                    "payment_provider": payment_provider,
+                    "payment_submitted_at": fulfillment.payment_submitted_at,
+                    "vendor_total": fulfillment.total_amount,
+                    "total_amount": fulfillment.total_amount,
                     "shipping_address": order.shipping_address,
                     "created_at": order.created_at,
                     "items": [],
                 },
             )
-            entry["vendor_total"] += item.total_price
-            entry["total_amount"] += item.total_price
             entry["items"].append(item)
-        items = [grouped[order_id] for order_id in order_ids if order_id in grouped]
+        items = [grouped[row.id] for row in selected if row.id in grouped]
         return {
             "items": items,
             "total": total,
@@ -503,16 +502,19 @@ class ReportingRepository:
             select(
                 Order.order_number,
                 Order.created_at,
-                Order.status,
+                OrderFulfillment.status,
                 OrderItem.product_name,
                 OrderItem.sku,
                 OrderItem.quantity,
                 OrderItem.unit_price,
                 OrderItem.total_price,
             )
-            .join(OrderItem, OrderItem.order_id == Order.id)
-            .join(Product, Product.id == OrderItem.product_id)
-            .where(Product.vendor_id == vendor_id, Order.created_at >= since)
+            .join(OrderFulfillment, OrderFulfillment.order_id == Order.id)
+            .join(OrderItem, OrderItem.fulfillment_id == OrderFulfillment.id)
+            .where(
+                OrderFulfillment.vendor_id == vendor_id,
+                Order.created_at >= since,
+            )
             .order_by(Order.created_at.desc())
         )
         return [dict(row) for row in result.mappings().all()]
@@ -520,11 +522,14 @@ class ReportingRepository:
     async def _vendor_revenue(self, vendor_id: UUID, since: datetime) -> Decimal:
         value = await self._db.scalar(
             select(func.coalesce(func.sum(OrderItem.total_price), 0))
-            .join(Product, Product.id == OrderItem.product_id)
-            .join(Order, Order.id == OrderItem.order_id)
+            .join(
+                OrderFulfillment,
+                OrderFulfillment.id == OrderItem.fulfillment_id,
+            )
+            .join(Order, Order.id == OrderFulfillment.order_id)
             .where(
-                Product.vendor_id == vendor_id,
-                Order.status.in_(_REVENUE_STATUSES),
+                OrderFulfillment.vendor_id == vendor_id,
+                OrderFulfillment.status.in_(_REVENUE_STATUSES),
                 Order.created_at >= since,
             )
         )
@@ -533,12 +538,10 @@ class ReportingRepository:
     async def _vendor_order_count(
         self, vendor_id: UUID, statuses: set[OrderStatus] | None = None
     ) -> int:
-        stmt = (
-            select(func.count(distinct(Order.id)))
-            .join(OrderItem, OrderItem.order_id == Order.id)
-            .join(Product, Product.id == OrderItem.product_id)
-            .where(Product.vendor_id == vendor_id)
+        stmt = select(func.count(OrderFulfillment.id)).where(
+            OrderFulfillment.vendor_id == vendor_id
         )
         if statuses:
-            stmt = stmt.where(Order.status.in_(statuses))
+            stmt = stmt.where(OrderFulfillment.status.in_(statuses))
         return int(await self._db.scalar(stmt) or 0)
+

@@ -16,19 +16,30 @@ export function getApiBaseUrl(): string {
 
 export function resolveMediaUrl(value: string | null | undefined): string {
   if (!value) return "/placeholder-product.png";
-  if (/^(?:https?:|data:|blob:)/i.test(value)) return value;
 
-  const apiBase = getApiBaseUrl();
-  const fallbackOrigin =
-    typeof window === "undefined" ? "http://localhost" : window.location.origin;
+  const normalized = value.trim();
+  if (!normalized) return "/placeholder-product.png";
+  if (/^(?:data:|blob:)/i.test(normalized)) return normalized;
 
-  try {
-    const apiUrl = new URL(apiBase, fallbackOrigin);
-    return new URL(value.startsWith("/") ? value : `/${value}`, apiUrl.origin)
-      .toString();
-  } catch {
-    return value;
+  // Backend uploads are exposed through Next.js' same-origin /static rewrite.
+  // Keeping them relative avoids next/image remote-host restrictions and works
+  // consistently on localhost, Docker, LAN addresses, and production domains.
+  if (normalized.startsWith("/")) return normalized;
+  if (normalized.startsWith("static/")) return `/${normalized}`;
+
+  if (/^https?:/i.test(normalized)) {
+    try {
+      const url = new URL(normalized);
+      if (url.pathname.startsWith("/static/")) {
+        return `${url.pathname}${url.search}${url.hash}`;
+      }
+    } catch {
+      return "/placeholder-product.png";
+    }
+    return normalized;
   }
+
+  return `/${normalized.replace(/^\/+/, "")}`;
 }
 
 export function setAuthTokens(access: string, refresh: string): void {

@@ -47,12 +47,15 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class PaymentAction:
-    type: Literal["none", "redirect", "form", "embedded", "paypal_card"] = "none"
+    type: Literal[
+        "none", "redirect", "form", "embedded", "paypal_card", "vendor_qr"
+    ] = "none"
     url: str | None = None
     method: Literal["GET", "POST"] = "GET"
     fields: dict[str, str] | None = None
     client_secret: str | None = None
     client_token: str | None = None
+    vendor_qr_payments: list[dict[str, Any]] | None = None
 
 
 @dataclass(frozen=True)
@@ -878,6 +881,48 @@ class PaymentService:
                 currency="USD",
                 status=PaymentStatus.PROCESSING,
                 refresh=False,
+            )
+
+        if normalized == PaymentProvider.ABA_PAYWAY:
+            missing_qr = [
+                fulfillment.vendor_name
+                for fulfillment in order.fulfillments
+                if not fulfillment.aba_qr_url
+            ]
+            if missing_qr:
+                stores = ", ".join(sorted(missing_qr))
+                raise PaymentException(
+                    f"ABA KHQR is not configured for: {stores}. "
+                    "Choose another payment method or contact the store."
+                )
+            payment = await self._payments.update(
+                payment,
+                provider=normalized,
+                amount=order.total_amount,
+                currency="USD",
+                status=PaymentStatus.PENDING,
+                provider_payment_id=None,
+                gateway_data={
+                    **dict(payment.gateway_data or {}),
+                    "payment_mode": "vendor_static_khqr",
+                    "vendor_count": len(order.fulfillments),
+                },
+                refresh=True,
+            )
+            instructions = [
+                {
+                    "fulfillment_id": fulfillment.id,
+                    "vendor_id": fulfillment.vendor_id,
+                    "vendor_name": fulfillment.vendor_name,
+                    "vendor_username": fulfillment.vendor_username,
+                    "qr_url": fulfillment.aba_qr_url,
+                    "amount": fulfillment.total_amount,
+                    "currency": "USD",
+                }
+                for fulfillment in order.fulfillments
+            ]
+            return payment, PaymentAction(
+                type="vendor_qr", vendor_qr_payments=instructions
             )
 
         result = await get_gateway(normalized).charge(

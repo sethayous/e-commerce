@@ -223,6 +223,20 @@ export default function CustomerDashboardPage() {
                       {order.items.length} item
                       {order.items.length !== 1 ? "s" : ""}
                     </p>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {order.fulfillments.map((fulfillment) => {
+                        const fulfillmentConfig =
+                          STATUS_CONFIG[fulfillment.status] ?? STATUS_CONFIG.pending;
+                        return (
+                          <span
+                            key={fulfillment.id}
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${fulfillmentConfig.color}`}
+                          >
+                            {fulfillment.vendor_name}: {fulfillmentConfig.label}
+                          </span>
+                        );
+                      })}
+                    </div>
                     </div>
                   </div>
                   <div className="text-right shrink-0">

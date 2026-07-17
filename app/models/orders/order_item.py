@@ -12,7 +12,9 @@ from app.core.database.session import Base
 if TYPE_CHECKING:
     from app.models.catalog.product import Product
     from app.models.catalog.product_variant import ProductVariant
+    from app.models.auth.user import User
     from app.models.orders.order import Order
+    from app.models.orders.order_fulfillment import OrderFulfillment
 
 
 class OrderItem(Base):
@@ -39,6 +41,16 @@ class OrderItem(Base):
     )
     order_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("orders.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    vendor_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    fulfillment_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("order_fulfillments.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
@@ -74,6 +86,8 @@ class OrderItem(Base):
     )
 
     order: Mapped["Order"] = relationship(back_populates="items")
+    fulfillment: Mapped["OrderFulfillment"] = relationship(back_populates="items")
+    vendor: Mapped["User"] = relationship(foreign_keys=[vendor_id])
     product: Mapped["Product"] = relationship(back_populates="order_items")
     variant: Mapped[Optional["ProductVariant"]] = relationship(
         back_populates="order_items"

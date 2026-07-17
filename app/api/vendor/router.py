@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import csv
 import io
+import uuid
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, File, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,11 +20,14 @@ from app.api.contracts import (
     VendorDashboardResponse,
     VendorOrderResponse,
     VendorOrderStatusUpdateResponse,
+    VendorPaymentConfirmationResponse,
+    VendorStoreProfileResponse,
     VendorProductDetailResponse,
     VendorProductResponse,
 )
+from app.core.config.paths import PROFILE_UPLOAD_DIR, VENDOR_QR_UPLOAD_DIR
 from app.core.database.session import get_db
-from app.core.exceptions.http import ForbiddenException
+from app.core.exceptions.http import ForbiddenException, ValidationException
 from app.core.security.dependencies import VendorUser
 from app.models.enums.order import OrderStatus
 from app.models.enums.user import UserRole
@@ -31,6 +36,100 @@ from app.services.product_service import ProductService
 from app.services.vendor_service import VendorService
 
 router = APIRouter(prefix="/vendor", tags=["Vendor"])
+
+_ALLOWED_IMAGE_TYPES = {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+}
+_MAX_IMAGE_BYTES = 5 * 1024 * 1024
+
+
+async def _save_vendor_image(
+    file: UploadFile, destination_dir: Path, prefix: str
+) -> tuple[Path, str]:
+    extension = _ALLOWED_IMAGE_TYPES.get(file.content_type or "")
+    if extension is None:
+        raise ValidationException("Only JPEG, PNG, and WebP images are supported")
+    content = await file.read(_MAX_IMAGE_BYTES + 1)
+    if len(content) > _MAX_IMAGE_BYTES:
+        raise ValidationException("Store images cannot exceed 5 MB")
+    if not content:
+        raise ValidationException("The uploaded image is empty")
+
+    valid_signature = (
+        extension == ".jpg" and content.startswith(b"\xff\xd8\xff")
+    ) or (
+        extension == ".png" and content.startswith(b"\x89PNG\r\n\x1a\n")
+    ) or (
+        extension == ".webp"
+        and len(content) >= 12
+        and content[:4] == b"RIFF"
+        and content[8:12] == b"WEBP"
+    )
+    if not valid_signature:
+        raise ValidationException("The uploaded file is not a valid image")
+
+    destination_dir.mkdir(parents=True, exist_ok=True)
+    filename = f"{prefix}_{uuid.uuid4().hex}{extension}"
+    destination = destination_dir / filename
+    destination.write_bytes(content)
+    return destination, filename
+
+
+@router.get("/profile", response_model=VendorStoreProfileResponse)
+async def vendor_profile(
+    current_user: VendorUser, db: AsyncSession = Depends(get_db)
+):
+    return await VendorService(db).profile(current_user.id)
+
+
+@router.post(
+    "/profile/avatar",
+    response_model=VendorStoreProfileResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def upload_store_avatar(
+    current_user: VendorUser,
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+):
+    destination, filename = await _save_vendor_image(
+        file, Path(PROFILE_UPLOAD_DIR), str(current_user.id)
+    )
+    try:
+        return await VendorService(db).update_profile_asset(
+            current_user.id, avatar_url=f"/static/profiles/{filename}"
+        )
+    except Exception:
+        destination.unlink(missing_ok=True)
+        raise
+    finally:
+        await file.close()
+
+
+@router.post(
+    "/profile/aba-qr",
+    response_model=VendorStoreProfileResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def upload_aba_qr(
+    current_user: VendorUser,
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+):
+    destination, filename = await _save_vendor_image(
+        file, Path(VENDOR_QR_UPLOAD_DIR), str(current_user.id)
+    )
+    try:
+        return await VendorService(db).update_profile_asset(
+            current_user.id, aba_qr_url=f"/static/vendor-qr/{filename}"
+        )
+    except Exception:
+        destination.unlink(missing_ok=True)
+        raise
+    finally:
+        await file.close()
 
 
 @router.get("/dashboard", response_model=VendorDashboardResponse)
@@ -79,6 +178,18 @@ async def vendor_orders(
 @router.get("/orders/summary")
 async def order_summary(current_user: VendorUser, db: AsyncSession = Depends(get_db)):
     return await VendorService(db).order_summary(current_user.id)
+
+
+@router.post(
+    "/orders/{order_id}/confirm-aba-payment",
+    response_model=VendorPaymentConfirmationResponse,
+)
+async def confirm_aba_payment(
+    order_id: UUID,
+    current_user: VendorUser,
+    db: AsyncSession = Depends(get_db),
+):
+    return await VendorService(db).confirm_aba_payment(current_user.id, order_id)
 
 
 @router.patch(

@@ -5,7 +5,7 @@ interface VendorTabsProps {
   onChange: (tab: VendorTab) => void;
 }
 
-const TABS: VendorTab[] = ["overview", "orders", "products"];
+const TABS: VendorTab[] = ["overview", "orders", "products", "store"];
 
 /** Pill-style tab switcher for the vendor dashboard. */
 export function VendorTabs({ activeTab, onChange }: VendorTabsProps) {

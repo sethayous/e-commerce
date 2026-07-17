@@ -33,6 +33,7 @@ from .marketing.coupon import Coupon
 
 # Orders
 from .orders.order import Order
+from .orders.order_fulfillment import OrderFulfillment
 from .orders.order_item import OrderItem
 
 # Payments
@@ -56,6 +57,7 @@ __all__ = [
     "InventoryTransaction",
     "InventoryTransactionType",
     "Order",
+    "OrderFulfillment",
     "OrderItem",
     "Payment",
     "Shipment",

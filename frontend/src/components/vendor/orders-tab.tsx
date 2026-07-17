@@ -2,7 +2,10 @@
 
 import { ShoppingBag } from "lucide-react";
 import toast from "react-hot-toast";
-import { useUpdateVendorOrderStatus } from "@/src/hooks/use-vendor-orders";
+import {
+  useConfirmVendorAbaPayment,
+  useUpdateVendorOrderStatus,
+} from "@/src/hooks/use-vendor-orders";
 import type { Order } from "@/src/types/vendor";
 import { OrderRow } from "./order-row";
 
@@ -23,18 +26,16 @@ function getNextStatus(status: Order["status"]): Order["status"] | undefined {
   }
 }
 
-/** Recent orders list (latest 20, eagerly loaded with the rest of the dashboard). */
 export function OrdersTab({ orders }: OrdersTabProps) {
   const updateStatus = useUpdateVendorOrderStatus();
+  const confirmAbaPayment = useConfirmVendorAbaPayment();
 
   async function handleAdvance(order: Order) {
     const nextStatus = getNextStatus(order.status);
-
     if (!nextStatus) return;
-
     try {
       await updateStatus.mutateAsync({ orderId: order.id, status: nextStatus });
-      toast.success(`Order marked as ${nextStatus}.`);
+      toast.success(`Your fulfillment was marked as ${nextStatus}.`);
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : "Could not update order status.",
@@ -42,9 +43,27 @@ export function OrdersTab({ orders }: OrdersTabProps) {
     }
   }
 
+  async function handleConfirmAbaPayment(order: Order) {
+    if (
+      !confirm(
+        `Confirm that ${order.order_number} payment of ${Number(order.vendor_total).toFixed(2)} USD was received in your ABA account?`,
+      )
+    ) {
+      return;
+    }
+    try {
+      await confirmAbaPayment.mutateAsync(order.id);
+      toast.success("ABA payment confirmed. You can now process this order.");
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Could not confirm ABA payment.",
+      );
+    }
+  }
+
   return (
-    <div className="bg-white dark:bg-gray-900 rounded-xl border border-gray-100 dark:border-gray-800 overflow-hidden">
-      <div className="p-5 border-b border-gray-100 dark:border-gray-800 flex items-center justify-between">
+    <div className="overflow-hidden rounded-xl border border-gray-100 bg-white dark:border-gray-800 dark:bg-gray-900">
+      <div className="flex items-center justify-between border-b border-gray-100 p-5 dark:border-gray-800">
         <h2 className="font-semibold text-gray-900 dark:text-white">
           Recent Orders
         </h2>
@@ -52,19 +71,25 @@ export function OrdersTab({ orders }: OrdersTabProps) {
       </div>
       {orders.length === 0 ? (
         <div className="py-16 text-center text-gray-400">
-          <ShoppingBag className="w-10 h-10 mx-auto mb-2 opacity-30" />
+          <ShoppingBag className="mx-auto mb-2 h-10 w-10 opacity-30" />
           <p>No orders yet</p>
         </div>
       ) : (
         <div className="divide-y divide-gray-50 dark:divide-gray-800">
-          {orders.map((o) => (
+          {orders.map((order) => (
             <OrderRow
-              key={o.id}
-              order={o}
+              key={order.fulfillment_id}
+              order={order}
               isUpdating={
-                updateStatus.isPending && updateStatus.variables?.orderId === o.id
+                updateStatus.isPending &&
+                updateStatus.variables?.orderId === order.id
               }
-              onAdvance={() => void handleAdvance(o)}
+              isConfirmingPayment={
+                confirmAbaPayment.isPending &&
+                confirmAbaPayment.variables === order.id
+              }
+              onAdvance={() => void handleAdvance(order)}
+              onConfirmPayment={() => void handleConfirmAbaPayment(order)}
             />
           ))}
         </div>
