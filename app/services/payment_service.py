@@ -65,6 +65,7 @@ class ChargeRequest:
     currency: str
     description: str
     customer_email: str | None = None
+    provider_customer_id: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
     payment_method_token: str | None = None
 
@@ -192,11 +193,25 @@ class StripeGateway(PaymentGateway):
         }
 
         def _create_session():
+            customer_options: dict[str, Any] = {}
+            if request.provider_customer_id:
+                customer_options["customer"] = request.provider_customer_id
+                customer_options["saved_payment_method_options"] = {
+                    "allow_redisplay_filters": [
+                        "always",
+                        "limited",
+                        "unspecified",
+                    ],
+                    "payment_method_remove": "enabled",
+                    "payment_method_save": "enabled",
+                }
+            elif request.customer_email:
+                customer_options["customer_email"] = request.customer_email
+
             return stripe.checkout.Session.create(
                 mode="payment",
                 ui_mode="embedded",
                 client_reference_id=str(request.order_id),
-                customer_email=request.customer_email,
                 return_url=return_url,
                 payment_method_types=["card"],
                 line_items=[
@@ -211,6 +226,7 @@ class StripeGateway(PaymentGateway):
                 ],
                 metadata=stripe_metadata,
                 payment_intent_data={"metadata": stripe_metadata},
+                **customer_options,
             )
 
         try:
@@ -826,6 +842,7 @@ class PaymentService:
         *,
         customer_email: str | None,
         payment_method_token: str | None,
+        provider_customer_id: str | None,
     ) -> ChargeRequest:
         return ChargeRequest(
             order_id=order.id,
@@ -833,6 +850,7 @@ class PaymentService:
             currency="USD",
             description=f"PhsarKhmer order {order.order_number}",
             customer_email=customer_email,
+            provider_customer_id=provider_customer_id,
             payment_method_token=payment_method_token,
             metadata={
                 "order_number": order.order_number,
@@ -855,6 +873,7 @@ class PaymentService:
         payment_method_token: str | None = None,
         *,
         customer_email: str | None = None,
+        provider_customer_id: str | None = None,
     ) -> tuple[Payment, PaymentAction]:
         if order.status not in {OrderStatus.PENDING, OrderStatus.CONFIRMED}:
             raise PaymentException(f"Order in '{order.status}' status cannot be paid")
@@ -930,6 +949,7 @@ class PaymentService:
                 order,
                 customer_email=customer_email,
                 payment_method_token=payment_method_token,
+                provider_customer_id=provider_customer_id,
             )
         )
         if not result.success:

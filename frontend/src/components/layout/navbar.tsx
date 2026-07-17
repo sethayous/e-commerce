@@ -15,6 +15,8 @@ import {
   Store,
   Shield,
   Heart,
+  CreditCard,
+  MapPin,
 } from "lucide-react";
 import {
   useAuthStore,
@@ -107,7 +109,12 @@ export function Navbar() {
           { href: "/dashboard", label: "My Orders", icon: Package },
           { href: "/dashboard/wishlist", label: "Wishlist", icon: Heart },
           { href: "/dashboard/profile", label: "Profile", icon: User },
-          { href: "/dashboard/addresses", label: "Addresses", icon: Package },
+          { href: "/dashboard/addresses", label: "Addresses", icon: MapPin },
+          {
+            href: "/dashboard/payment-methods",
+            label: "Payment Methods",
+            icon: CreditCard,
+          },
         ];
 
   return (

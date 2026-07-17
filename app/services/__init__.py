@@ -23,6 +23,7 @@ from .product_service import ProductService
 from .product_variant_service import ProductVariantService
 from .recommendation_service import RecommendationService
 from .review_service import ReviewService
+from .saved_payment_method_service import SavedPaymentMethodService
 from .search_service import SearchService
 from .shipment_service import ShipmentService
 from .user_service import UserService
@@ -53,5 +54,6 @@ __all__ = [
     "RecommendationService",
     "ChatbotService",
     "SearchService",
+    "SavedPaymentMethodService",
     "VendorService",
 ]

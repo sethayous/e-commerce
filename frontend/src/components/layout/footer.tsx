@@ -57,6 +57,10 @@ function getCustomerContent(isAuthenticated: boolean): FooterContent {
               { label: "My Orders", href: "/dashboard" },
               { label: "My Wishlist", href: "/dashboard/wishlist" },
               { label: "Saved Addresses", href: "/dashboard/addresses" },
+              {
+                label: "Payment Methods",
+                href: "/dashboard/payment-methods",
+              },
               { label: "Profile & Security", href: "/dashboard/profile" },
             ]
           : [
@@ -162,7 +166,7 @@ export function Footer() {
   const homeHref = isAdmin ? "/admin" : isVendor ? "/vendor" : "/";
 
   return (
-    <footer className="mt-20 bg-gray-950 text-gray-400">
+    <footer className="mt-20 border-t border-gray-200 bg-white text-gray-600 dark:border-gray-800 dark:bg-gray-950 dark:text-gray-400">
       <div className="mx-auto max-w-7xl px-4 py-12">
         <div className="mb-10 grid grid-cols-2 gap-8 md:grid-cols-4">
           <div className="col-span-2 md:col-span-1">
@@ -172,16 +176,16 @@ export function Footer() {
               >
                 <Package className="h-5 w-5 text-white" />
               </div>
-              <span className="font-bold text-white">PhsarKhmer</span>
+              <span className="font-bold text-gray-950 dark:text-white">PhsarKhmer</span>
             </Link>
-            <p className="text-sm leading-relaxed text-gray-500">
+            <p className="text-sm leading-relaxed text-gray-600 dark:text-gray-500">
               {content.description}
             </p>
             <div className="mt-4 flex flex-wrap gap-2">
               {content.badges.map((badge) => (
                 <span
                   key={badge}
-                  className="rounded bg-gray-800 px-2 py-1 text-xs text-gray-400"
+                  className="rounded bg-gray-100 px-2 py-1 text-xs text-gray-600 dark:bg-gray-800 dark:text-gray-400"
                 >
                   {badge}
                 </span>
@@ -191,7 +195,7 @@ export function Footer() {
 
           {content.sections.map((section) => (
             <div key={section.title}>
-              <h3 className="mb-3 text-sm font-semibold text-white">
+              <h3 className="mb-3 text-sm font-semibold text-gray-950 dark:text-white">
                 {section.title}
               </h3>
               <ul className="space-y-2">
@@ -199,7 +203,7 @@ export function Footer() {
                   <li key={`${section.title}-${href}-${label}`}>
                     <Link
                       href={href}
-                      className="text-sm transition-colors hover:text-white"
+                      className="text-sm transition-colors hover:text-gray-950 dark:hover:text-white"
                     >
                       {label}
                     </Link>
@@ -210,11 +214,13 @@ export function Footer() {
           ))}
         </div>
 
-        <div className="flex flex-col items-center justify-between gap-3 border-t border-gray-800 pt-6 sm:flex-row">
-          <p className="text-xs text-gray-600">
+        <div className="flex flex-col items-center justify-between gap-3 border-t border-gray-200 pt-6 dark:border-gray-800 sm:flex-row">
+          <p className="text-xs text-gray-500 dark:text-gray-600">
             © {new Date().getFullYear()} PhsarKhmer. All rights reserved.
           </p>
-          <p className="text-xs text-gray-600">Built with FastAPI + Next.js</p>
+          <p className="text-xs text-gray-500 dark:text-gray-600">
+            Built with FastAPI + Next.js
+          </p>
         </div>
       </div>
     </footer>

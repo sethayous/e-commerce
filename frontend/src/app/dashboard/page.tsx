@@ -21,6 +21,9 @@ import {
   ShoppingBag,
   ArrowRight,
   Heart,
+  CreditCard,
+  MapPin,
+  UserRound,
 } from "lucide-react";
 
 const STATUS_CONFIG: Record<
@@ -106,7 +109,7 @@ export default function CustomerDashboardPage() {
       </div>
 
       {/* Quick actions */}
-      <div className="grid grid-cols-2 gap-4 mb-8 sm:grid-cols-4">
+      <div className="mb-8 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
         {[
           {
             href: "/products",
@@ -130,11 +133,25 @@ export default function CustomerDashboardPage() {
               "bg-pink-50 text-pink-600 dark:bg-pink-900/20 dark:text-pink-400",
           },
           {
+            href: "/dashboard/addresses",
+            label: "Addresses",
+            icon: MapPin,
+            color:
+              "bg-emerald-50 text-emerald-600 dark:bg-emerald-900/20 dark:text-emerald-400",
+          },
+          {
+            href: "/dashboard/payment-methods",
+            label: "Payment Methods",
+            icon: CreditCard,
+            color:
+              "bg-blue-50 text-blue-600 dark:bg-blue-900/20 dark:text-blue-400",
+          },
+          {
             href: "/dashboard/profile",
             label: "My Profile",
-            icon: Package,
+            icon: UserRound,
             color:
-              "bg-gray-50    text-gray-600    dark:bg-gray-800       dark:text-gray-400",
+              "bg-gray-50 text-gray-600 dark:bg-gray-800 dark:text-gray-400",
           },
         ].map(({ href, label, icon: Icon, color }) => (
           <Link

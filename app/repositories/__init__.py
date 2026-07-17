@@ -16,6 +16,7 @@ from .product_variant_repository import ProductVariantRepository
 from .refresh_token_repository import RefreshTokenRepository
 from .reporting_repository import ReportingRepository
 from .review_repository import ReviewRepository
+from .saved_payment_method_repository import SavedPaymentMethodRepository
 from .shipment_repository import ShipmentRepository
 from .user_repository import UserRepository
 
@@ -30,6 +31,7 @@ __all__ = [
     "ProductVariantRepository",
     "ProductImageRepository",
     "ReviewRepository",
+    "SavedPaymentMethodRepository",
     "CartRepository",
     "InventoryRepository",
     "InventoryTransactionRepository",

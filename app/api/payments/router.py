@@ -37,6 +37,7 @@ async def process_payment(
         payload.provider,
         payload.payment_method_token,
         customer_email=current_user.email,
+        provider_customer_id=current_user.stripe_customer_id,
     )
     return PaymentInitiationResponse(
         payment=PaymentResponse.model_validate(payment),

@@ -7,14 +7,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.contracts import ChangePasswordRequest, ProfileUpdateRequest
 from app.core.database.session import get_db
-from app.core.security.dependencies import CurrentUser
+from app.core.security.dependencies import CurrentUser, CustomerUser
 from app.schemas.address import (
     AddressCreateRequest,
     AddressResponse,
     AddressUpdateRequest,
 )
+from app.schemas.saved_payment_method import (
+    PaymentMethodSetupResponse,
+    PaymentMethodSyncRequest,
+    SavedPaymentMethodResponse,
+    SavedPaymentMethodUpdateRequest,
+)
 from app.schemas.user import UserResponse
 from app.services.address_service import AddressService
+from app.services.saved_payment_method_service import SavedPaymentMethodService
 from app.services.user_service import UserService
 
 router = APIRouter(prefix="/users", tags=["Users"])
@@ -95,3 +102,82 @@ async def delete_address(
     address_id: UUID, current_user: CurrentUser, db: AsyncSession = Depends(get_db)
 ) -> None:
     await AddressService(db).delete(current_user.id, address_id)
+
+
+@router.get(
+    "/me/payment-methods",
+    response_model=list[SavedPaymentMethodResponse],
+)
+async def list_saved_payment_methods(
+    current_user: CustomerUser,
+    db: AsyncSession = Depends(get_db),
+):
+    return await SavedPaymentMethodService(db).list_for_user(current_user.id)
+
+
+@router.post(
+    "/me/payment-methods/setup-intent",
+    response_model=PaymentMethodSetupResponse,
+)
+async def create_payment_method_setup_intent(
+    current_user: CustomerUser,
+    db: AsyncSession = Depends(get_db),
+):
+    client_secret = await SavedPaymentMethodService(db).create_setup_intent(
+        current_user
+    )
+    return {"client_secret": client_secret}
+
+
+@router.post(
+    "/me/payment-methods/sync",
+    response_model=SavedPaymentMethodResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def sync_saved_payment_method(
+    payload: PaymentMethodSyncRequest,
+    current_user: CustomerUser,
+    db: AsyncSession = Depends(get_db),
+):
+    return await SavedPaymentMethodService(db).sync_setup_intent(current_user, payload)
+
+
+@router.patch(
+    "/me/payment-methods/{payment_method_id}",
+    response_model=SavedPaymentMethodResponse,
+)
+async def update_saved_payment_method(
+    payment_method_id: UUID,
+    payload: SavedPaymentMethodUpdateRequest,
+    current_user: CustomerUser,
+    db: AsyncSession = Depends(get_db),
+):
+    return await SavedPaymentMethodService(db).update(
+        current_user.id, payment_method_id, payload
+    )
+
+
+@router.put(
+    "/me/payment-methods/{payment_method_id}/default",
+    response_model=SavedPaymentMethodResponse,
+)
+async def set_default_payment_method(
+    payment_method_id: UUID,
+    current_user: CustomerUser,
+    db: AsyncSession = Depends(get_db),
+):
+    return await SavedPaymentMethodService(db).set_default(
+        current_user.id, payment_method_id
+    )
+
+
+@router.delete(
+    "/me/payment-methods/{payment_method_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def delete_saved_payment_method(
+    payment_method_id: UUID,
+    current_user: CustomerUser,
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    await SavedPaymentMethodService(db).delete(current_user.id, payment_method_id)

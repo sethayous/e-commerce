@@ -3,7 +3,11 @@ import type {
   AddressCreateRequest,
   AddressUpdateRequest,
   ChangePasswordRequest,
+  PaymentMethodSetupResponse,
+  PaymentMethodSyncRequest,
   ProfileUpdateRequest,
+  SavedPaymentMethod,
+  SavedPaymentMethodUpdateRequest,
   UserResponse,
 } from "@/src/types/api";
 import { apiFetch, jsonBody } from "./client";
@@ -37,4 +41,33 @@ export const usersApi = {
     }),
   removeAddress: (addressId: string) =>
     apiFetch<void>(`/users/me/addresses/${addressId}`, { method: "DELETE" }),
+  paymentMethods: () =>
+    apiFetch<SavedPaymentMethod[]>("/users/me/payment-methods"),
+  createPaymentMethodSetupIntent: () =>
+    apiFetch<PaymentMethodSetupResponse>(
+      "/users/me/payment-methods/setup-intent",
+      { method: "POST" },
+    ),
+  syncPaymentMethod: (payload: PaymentMethodSyncRequest) =>
+    apiFetch<SavedPaymentMethod>("/users/me/payment-methods/sync", {
+      method: "POST",
+      body: jsonBody(payload),
+    }),
+  updatePaymentMethod: (
+    paymentMethodId: string,
+    payload: SavedPaymentMethodUpdateRequest,
+  ) =>
+    apiFetch<SavedPaymentMethod>(
+      `/users/me/payment-methods/${paymentMethodId}`,
+      { method: "PATCH", body: jsonBody(payload) },
+    ),
+  setDefaultPaymentMethod: (paymentMethodId: string) =>
+    apiFetch<SavedPaymentMethod>(
+      `/users/me/payment-methods/${paymentMethodId}/default`,
+      { method: "PUT" },
+    ),
+  removePaymentMethod: (paymentMethodId: string) =>
+    apiFetch<void>(`/users/me/payment-methods/${paymentMethodId}`, {
+      method: "DELETE",
+    }),
 };

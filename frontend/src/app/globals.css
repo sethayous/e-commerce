@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* Tailwind CSS v4: make dark:* utilities follow the .dark class set by next-themes. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
   --color-brand-50: #fef7ee;
   --color-brand-100: #fdecd5;
@@ -15,6 +18,14 @@
 }
 
 @layer base {
+  html {
+    color-scheme: light;
+  }
+
+  html.dark {
+    color-scheme: dark;
+  }
+
   html {
     scroll-behavior: smooth;
   }

@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from app.models.catalog.wishlist_item import WishlistItem
     from app.models.orders.order import Order
     from app.models.orders.order_fulfillment import OrderFulfillment
+    from app.models.payments.saved_payment_method import SavedPaymentMethod
 
 
 class User(TimestampMixin, Base):
@@ -50,6 +51,9 @@ class User(TimestampMixin, Base):
     )
     avatar_url: Mapped[Optional[str]] = mapped_column(String(500))
     aba_qr_url: Mapped[Optional[str]] = mapped_column(String(500))
+    stripe_customer_id: Mapped[Optional[str]] = mapped_column(
+        String(255), unique=True, index=True
+    )
     last_login_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
 
     # ── relationships ─────────────────────────────────────────────────────────
@@ -82,6 +86,11 @@ class User(TimestampMixin, Base):
         passive_deletes=True,
     )
     wishlist_items: Mapped[list["WishlistItem"]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    saved_payment_methods: Mapped[list["SavedPaymentMethod"]] = relationship(
         back_populates="user",
         cascade="all, delete-orphan",
         passive_deletes=True,

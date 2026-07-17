@@ -32,6 +32,46 @@ export type Address = Schema["AddressResponse"];
 export type AddressCreateRequest = Schema["AddressCreateRequest"];
 export type AddressUpdateRequest = Schema["AddressUpdateRequest"];
 
+export interface PaymentMethodBillingAddress {
+  line1?: string | null;
+  line2?: string | null;
+  city?: string | null;
+  state?: string | null;
+  postal_code?: string | null;
+  country?: string | null;
+}
+
+export interface SavedPaymentMethod {
+  id: string;
+  provider: string;
+  label: string;
+  card_brand: string;
+  card_last4: string;
+  exp_month: number;
+  exp_year: number;
+  cardholder_name?: string | null;
+  billing_address?: PaymentMethodBillingAddress | null;
+  is_default: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PaymentMethodSetupResponse {
+  client_secret: string;
+}
+
+export interface PaymentMethodSyncRequest {
+  setup_intent_id: string;
+  label: string;
+  is_default?: boolean;
+}
+
+export interface SavedPaymentMethodUpdateRequest {
+  label?: string;
+  cardholder_name?: string | null;
+  billing_address?: PaymentMethodBillingAddress | null;
+}
+
 // Catalog
 export type Category = Schema["CategoryResponse"];
 export type ProductImage = Schema["ProductImageResponse"];
@@ -153,7 +193,7 @@ export interface OrderFulfillment {
 }
 export type OrderResponse = Omit<
   Schema["OrderResponse"],
-  "items" | "shipping_address"
+  "items" | "fulfillments" | "shipping_address"
 > & {
   items: OrderItem[];
   fulfillments: OrderFulfillment[];

@@ -51,6 +51,13 @@ from .product import (
 from .recommendation import RecommendationItem, RecommendationResponse
 from .refresh_token import RefreshTokenSessionResponse
 from .review import ReviewCreateRequest, ReviewResponse, ReviewUpdateRequest
+from .saved_payment_method import (
+    PaymentMethodBillingAddress,
+    PaymentMethodSetupResponse,
+    PaymentMethodSyncRequest,
+    SavedPaymentMethodResponse,
+    SavedPaymentMethodUpdateRequest,
+)
 from .shipment import ShipmentCreateRequest, ShipmentResponse, ShipmentUpdateRequest
 from .user import UserResponse
 from .wishlist import (
@@ -110,6 +117,11 @@ __all__ = [
     "ReviewCreateRequest",
     "ReviewUpdateRequest",
     "ReviewResponse",
+    "PaymentMethodBillingAddress",
+    "PaymentMethodSetupResponse",
+    "PaymentMethodSyncRequest",
+    "SavedPaymentMethodResponse",
+    "SavedPaymentMethodUpdateRequest",
     "ShipmentCreateRequest",
     "ShipmentUpdateRequest",
     "ShipmentResponse",

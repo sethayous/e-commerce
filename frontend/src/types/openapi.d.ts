@@ -229,6 +229,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/users/me/payment-methods": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Saved Payment Methods */
+        get: operations["list_saved_payment_methods_api_v1_users_me_payment_methods_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/me/payment-methods/setup-intent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Payment Method Setup Intent */
+        post: operations["create_payment_method_setup_intent_api_v1_users_me_payment_methods_setup_intent_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/me/payment-methods/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sync Saved Payment Method */
+        post: operations["sync_saved_payment_method_api_v1_users_me_payment_methods_sync_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/me/payment-methods/{payment_method_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Saved Payment Method */
+        delete: operations["delete_saved_payment_method_api_v1_users_me_payment_methods__payment_method_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Saved Payment Method */
+        patch: operations["update_saved_payment_method_api_v1_users_me_payment_methods__payment_method_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/users/me/payment-methods/{payment_method_id}/default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Default Payment Method */
+        put: operations["set_default_payment_method_api_v1_users_me_payment_methods__payment_method_id__default_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/categories": {
         parameters: {
             query?: never;
@@ -326,6 +412,23 @@ export interface paths {
         };
         /** Get Product */
         get: operations["get_product_api_v1_products_slug__slug__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/products/store/{username}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Storefront */
+        get: operations["get_storefront_api_v1_products_store__username__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -702,6 +805,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/coupons/active": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Active Coupons */
+        get: operations["list_active_coupons_api_v1_coupons_active_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/coupons": {
         parameters: {
             query?: never;
@@ -857,6 +977,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/payments/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Complete Payment */
+        post: operations["complete_payment_api_v1_payments_complete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/payments/orders/{order_id}/aba-submitted": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark Aba Payment Submitted */
+        post: operations["mark_aba_payment_submitted_api_v1_payments_orders__order_id__aba_submitted_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/payments/orders/{order_id}": {
         parameters: {
             query?: never;
@@ -902,6 +1056,23 @@ export interface paths {
         put?: never;
         /** Stripe Webhook */
         post: operations["stripe_webhook_api_v1_payments_webhooks_stripe_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/payments/webhooks/aba-payway": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Aba Payway Webhook */
+        post: operations["aba_payway_webhook_api_v1_payments_webhooks_aba_payway_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1235,6 +1406,109 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/wishlist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Wishlist */
+        get: operations["list_wishlist_api_v1_wishlist_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wishlist/ids": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Wishlist Product Ids */
+        get: operations["list_wishlist_product_ids_api_v1_wishlist_ids_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/wishlist/{product_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add To Wishlist */
+        post: operations["add_to_wishlist_api_v1_wishlist__product_id__post"];
+        /** Remove From Wishlist */
+        delete: operations["remove_from_wishlist_api_v1_wishlist__product_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vendor/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Vendor Profile */
+        get: operations["vendor_profile_api_v1_vendor_profile_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vendor/profile/avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upload Store Avatar */
+        post: operations["upload_store_avatar_api_v1_vendor_profile_avatar_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vendor/profile/aba-qr": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upload Aba Qr */
+        post: operations["upload_aba_qr_api_v1_vendor_profile_aba_qr_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/vendor/dashboard": {
         parameters: {
             query?: never;
@@ -1318,6 +1592,40 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vendor/orders/{order_id}/confirm-aba-payment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm Aba Payment */
+        post: operations["confirm_aba_payment_api_v1_vendor_orders__order_id__confirm_aba_payment_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vendor/orders/{order_id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Order Status */
+        patch: operations["update_order_status_api_v1_vendor_orders__order_id__status_patch"];
         trace?: never;
     };
     "/api/v1/vendor/products": {
@@ -1404,6 +1712,40 @@ export interface paths {
         head?: never;
         /** Update Vendor Status */
         patch: operations["update_vendor_status_api_v1_admin_vendors__vendor_id__status_patch"];
+        trace?: never;
+    };
+    "/api/v1/admin/customers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Customers */
+        get: operations["list_customers_api_v1_admin_customers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/customers/{customer_id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Customer Status */
+        patch: operations["update_customer_status_api_v1_admin_customers__customer_id__status_patch"];
         trace?: never;
     };
     "/api/v1/admin/platform": {
@@ -1512,6 +1854,21 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AbaPaymentSubmissionResponse */
+        AbaPaymentSubmissionResponse: {
+            /**
+             * Order Id
+             * Format: uuid
+             */
+            order_id: string;
+            /**
+             * Submitted At
+             * Format: date-time
+             */
+            submitted_at: string;
+            /** Fulfillment Count */
+            fulfillment_count: number;
+        };
         /** AddressCreateRequest */
         AddressCreateRequest: {
             /**
@@ -1619,12 +1976,14 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /** Body_upload_aba_qr_api_v1_vendor_profile_aba_qr_post */
+        Body_upload_aba_qr_api_v1_vendor_profile_aba_qr_post: {
+            /** File */
+            file: string;
+        };
         /** Body_upload_image_api_v1_products__product_id__images_upload_post */
         Body_upload_image_api_v1_products__product_id__images_upload_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
             /** Alt Text */
             alt_text?: string | null;
@@ -1639,7 +1998,15 @@ export interface components {
              */
             sort_order: number;
         };
-        /** CartItemRequest */
+        /** Body_upload_store_avatar_api_v1_vendor_profile_avatar_post */
+        Body_upload_store_avatar_api_v1_vendor_profile_avatar_post: {
+            /** File */
+            file: string;
+        };
+        /**
+         * CartItemRequest
+         * @description Add a product variant to the authenticated user's cart.
+         */
         CartItemRequest: {
             /**
              * Variant Id
@@ -1649,7 +2016,10 @@ export interface components {
             /** Quantity */
             quantity: number;
         };
-        /** CartItemResponse */
+        /**
+         * CartItemResponse
+         * @description A cart line with enough catalog data to render without extra requests.
+         */
         CartItemResponse: {
             /**
              * Id
@@ -1672,7 +2042,10 @@ export interface components {
              */
             total_price: string;
         };
-        /** CartProductImageResponse */
+        /**
+         * CartProductImageResponse
+         * @description Minimal image data used to choose the cart thumbnail.
+         */
         CartProductImageResponse: {
             /** Url */
             url: string;
@@ -1689,7 +2062,10 @@ export interface components {
              */
             is_primary: boolean;
         };
-        /** CartProductSummary */
+        /**
+         * CartProductSummary
+         * @description Small product projection embedded in each cart line.
+         */
         CartProductSummary: {
             /**
              * Id
@@ -1700,28 +2076,21 @@ export interface components {
             name: string;
             /** Slug */
             slug: string;
-            /** Primary Image */
-            primary_image: string | null;
-        };
-        /** CartVariantSummary */
-        CartVariantSummary: {
             /**
-             * Id
-             * Format: uuid
+             * Primary Image
+             * @description Return the primary image, or the first ordered image as fallback.
              */
-            id: string;
-            /** Name */
-            name: string;
-            /** Sku */
-            sku: string;
-            product: components["schemas"]["CartProductSummary"];
+            readonly primary_image: string | null;
         };
         /** CartQuantityRequest */
         CartQuantityRequest: {
             /** Quantity */
             quantity: number;
         };
-        /** CartResponse */
+        /**
+         * CartResponse
+         * @description Authenticated user's current shopping cart.
+         */
         CartResponse: {
             /**
              * Id
@@ -1737,6 +2106,22 @@ export interface components {
             subtotal: string;
             /** Coupon Id */
             coupon_id?: string | null;
+        };
+        /**
+         * CartVariantSummary
+         * @description Variant and parent-product information required by cart UIs.
+         */
+        CartVariantSummary: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Sku */
+            sku: string;
+            product: components["schemas"]["CartProductSummary"];
         };
         /** CategoryCreateRequest */
         CategoryCreateRequest: {
@@ -1928,6 +2313,31 @@ export interface components {
          * @enum {string}
          */
         CouponDiscountType: "percentage" | "fixed";
+        /** CouponPublicResponse */
+        CouponPublicResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Code */
+            code: string;
+            /** Description */
+            description?: string | null;
+            discount_type: components["schemas"]["CouponDiscountType"];
+            /** Discount Value */
+            discount_value: string;
+            /** Minimum Order Amount */
+            minimum_order_amount: string;
+            /** Max Uses */
+            max_uses?: number | null;
+            /** Current Uses */
+            current_uses: number;
+            /** Starts At */
+            starts_at?: string | null;
+            /** Expires At */
+            expires_at?: string | null;
+        };
         /** CouponResponse */
         CouponResponse: {
             /**
@@ -2176,6 +2586,41 @@ export interface components {
             /** Revenue */
             revenue: string;
         };
+        /** OrderFulfillmentResponse */
+        OrderFulfillmentResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Vendor Id
+             * Format: uuid
+             */
+            vendor_id: string;
+            /** Vendor Name */
+            vendor_name: string;
+            /** Vendor Username */
+            vendor_username: string;
+            /** Vendor Avatar Url */
+            vendor_avatar_url?: string | null;
+            /** Aba Qr Url */
+            aba_qr_url?: string | null;
+            status: components["schemas"]["OrderStatus"];
+            payment_status: components["schemas"]["PaymentStatus"];
+            /** Payment Submitted At */
+            payment_submitted_at?: string | null;
+            /** Payment Confirmed At */
+            payment_confirmed_at?: string | null;
+            /** Subtotal */
+            subtotal: string;
+            /** Shipping Amount */
+            shipping_amount: string;
+            /** Total Amount */
+            total_amount: string;
+            /** Items */
+            items?: components["schemas"]["OrderItemResponse"][];
+        };
         /** OrderItemResponse */
         OrderItemResponse: {
             /**
@@ -2183,6 +2628,16 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /**
+             * Vendor Id
+             * Format: uuid
+             */
+            vendor_id: string;
+            /**
+             * Fulfillment Id
+             * Format: uuid
+             */
+            fulfillment_id: string;
             /**
              * Product Id
              * Format: uuid
@@ -2194,6 +2649,8 @@ export interface components {
             variant_name?: string | null;
             /** Product Name */
             product_name: string;
+            /** Product Image Url */
+            product_image_url?: string | null;
             /** Sku */
             sku: string;
             /** Quantity */
@@ -2231,6 +2688,8 @@ export interface components {
             notes?: string | null;
             /** Items */
             items?: components["schemas"]["OrderItemResponse"][];
+            /** Fulfillments */
+            fulfillments?: components["schemas"]["OrderFulfillmentResponse"][];
             /**
              * Created At
              * Format: date-time
@@ -2349,6 +2808,100 @@ export interface components {
             page_size: number;
             /** Pages */
             pages: number;
+        };
+        /** PaginatedResponse[WishlistItemResponse] */
+        PaginatedResponse_WishlistItemResponse_: {
+            /** Items */
+            items: components["schemas"]["WishlistItemResponse"][];
+            /** Total */
+            total: number;
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+            /** Pages */
+            pages: number;
+        };
+        /**
+         * PaymentActionResponse
+         * @description Browser action required after a payment is initiated.
+         */
+        PaymentActionResponse: {
+            /**
+             * Type
+             * @default none
+             * @enum {string}
+             */
+            type: "none" | "redirect" | "form" | "embedded" | "paypal_card" | "vendor_qr";
+            /** Url */
+            url?: string | null;
+            /**
+             * Method
+             * @default GET
+             * @enum {string}
+             */
+            method: "GET" | "POST";
+            /** Fields */
+            fields?: {
+                [key: string]: string;
+            } | null;
+            /** Client Secret */
+            client_secret?: string | null;
+            /** Client Token */
+            client_token?: string | null;
+            /** Vendor Qr Payments */
+            vendor_qr_payments?: components["schemas"]["VendorQrInstruction"][] | null;
+        };
+        /** PaymentCompletionRequest */
+        PaymentCompletionRequest: {
+            /**
+             * Order Id
+             * Format: uuid
+             */
+            order_id: string;
+            provider: components["schemas"]["PaymentProvider"];
+            /** Provider Payment Id */
+            provider_payment_id?: string | null;
+        };
+        /** PaymentInitiationResponse */
+        PaymentInitiationResponse: {
+            payment: components["schemas"]["PaymentResponse"];
+            action: components["schemas"]["PaymentActionResponse"];
+        };
+        /** PaymentMethodBillingAddress */
+        PaymentMethodBillingAddress: {
+            /** Line1 */
+            line1?: string | null;
+            /** Line2 */
+            line2?: string | null;
+            /** City */
+            city?: string | null;
+            /** State */
+            state?: string | null;
+            /** Postal Code */
+            postal_code?: string | null;
+            /** Country */
+            country?: string | null;
+        };
+        /** PaymentMethodSetupResponse */
+        PaymentMethodSetupResponse: {
+            /** Client Secret */
+            client_secret: string;
+        };
+        /** PaymentMethodSyncRequest */
+        PaymentMethodSyncRequest: {
+            /** Setup Intent Id */
+            setup_intent_id: string;
+            /**
+             * Label
+             * @default Payment card
+             */
+            label: string;
+            /**
+             * Is Default
+             * @default false
+             */
+            is_default: boolean;
         };
         /** PaymentProcessRequest */
         PaymentProcessRequest: {
@@ -2491,6 +3044,7 @@ export interface components {
             images?: components["schemas"]["ProductImageResponse"][];
             /** Variants */
             variants?: components["schemas"]["ProductVariantResponse"][];
+            vendor: components["schemas"]["StoreVendorResponse"];
             /**
              * Created At
              * Format: date-time
@@ -2807,6 +3361,52 @@ export interface components {
             /** Body */
             body?: string | null;
         };
+        /** SavedPaymentMethodResponse */
+        SavedPaymentMethodResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Provider */
+            provider: string;
+            /** Label */
+            label: string;
+            /** Card Brand */
+            card_brand: string;
+            /** Card Last4 */
+            card_last4: string;
+            /** Exp Month */
+            exp_month: number;
+            /** Exp Year */
+            exp_year: number;
+            /** Cardholder Name */
+            cardholder_name?: string | null;
+            /** Billing Address */
+            billing_address?: {
+                [key: string]: unknown;
+            } | null;
+            /** Is Default */
+            is_default: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** SavedPaymentMethodUpdateRequest */
+        SavedPaymentMethodUpdateRequest: {
+            /** Label */
+            label?: string | null;
+            /** Cardholder Name */
+            cardholder_name?: string | null;
+            billing_address?: components["schemas"]["PaymentMethodBillingAddress"] | null;
+        };
         /** ShipmentCreateRequest */
         ShipmentCreateRequest: {
             /**
@@ -2908,6 +3508,20 @@ export interface components {
             /** Revenue */
             revenue: string;
         };
+        /** StoreVendorResponse */
+        StoreVendorResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Username */
+            username: string;
+            /** Full Name */
+            full_name: string;
+            /** Avatar Url */
+            avatar_url?: string | null;
+        };
         /** StoreVendorSummary */
         StoreVendorSummary: {
             /**
@@ -2924,6 +3538,20 @@ export interface components {
             email: string;
             /** Is Active */
             is_active: boolean;
+        };
+        /** StorefrontResponse */
+        StorefrontResponse: {
+            vendor: components["schemas"]["StoreVendorResponse"];
+            /** Items */
+            items: components["schemas"]["ProductListItem"][];
+            /** Total */
+            total: number;
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+            /** Pages */
+            pages: number;
         };
         /** TokenResponse */
         TokenResponse: {
@@ -2978,6 +3606,8 @@ export interface components {
             is_email_verified: boolean;
             /** Avatar Url */
             avatar_url?: string | null;
+            /** Aba Qr Url */
+            aba_qr_url?: string | null;
             /**
              * Created At
              * Format: date-time
@@ -3060,9 +3690,18 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /**
+             * Fulfillment Id
+             * Format: uuid
+             */
+            fulfillment_id: string;
             /** Order Number */
             order_number: string;
             status: components["schemas"]["OrderStatus"];
+            payment_status: components["schemas"]["PaymentStatus"];
+            payment_provider?: components["schemas"]["PaymentProvider"] | null;
+            /** Payment Submitted At */
+            payment_submitted_at?: string | null;
             /** Vendor Total */
             vendor_total: string;
             /** Total Amount */
@@ -3079,6 +3718,21 @@ export interface components {
             /** Items */
             items: components["schemas"]["VendorOrderItemResponse"][];
         };
+        /** VendorOrderStatusUpdateResponse */
+        VendorOrderStatusUpdateResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Fulfillment Id
+             * Format: uuid
+             */
+            fulfillment_id: string;
+            status: components["schemas"]["OrderStatus"];
+            payment_status: components["schemas"]["PaymentStatus"];
+        };
         /** VendorOrderSummary */
         VendorOrderSummary: {
             /** Total */
@@ -3089,6 +3743,21 @@ export interface components {
             ongoing: number;
             /** Pending */
             pending: number;
+        };
+        /** VendorPaymentConfirmationResponse */
+        VendorPaymentConfirmationResponse: {
+            /**
+             * Order Id
+             * Format: uuid
+             */
+            order_id: string;
+            /**
+             * Fulfillment Id
+             * Format: uuid
+             */
+            fulfillment_id: string;
+            status: components["schemas"]["OrderStatus"];
+            payment_status: components["schemas"]["PaymentStatus"];
         };
         /** VendorProductDetailResponse */
         VendorProductDetailResponse: {
@@ -3195,6 +3864,32 @@ export interface components {
             /** Low Stock */
             low_stock: number;
         };
+        /** VendorQrInstruction */
+        VendorQrInstruction: {
+            /**
+             * Fulfillment Id
+             * Format: uuid
+             */
+            fulfillment_id: string;
+            /**
+             * Vendor Id
+             * Format: uuid
+             */
+            vendor_id: string;
+            /** Vendor Name */
+            vendor_name: string;
+            /** Vendor Username */
+            vendor_username: string;
+            /** Qr Url */
+            qr_url: string;
+            /** Amount */
+            amount: string;
+            /**
+             * Currency
+             * @default USD
+             */
+            currency: string;
+        };
         /** VendorRevenueSummary */
         VendorRevenueSummary: {
             /** Today */
@@ -3206,6 +3901,73 @@ export interface components {
         VendorStatusRequest: {
             /** Is Active */
             is_active: boolean;
+        };
+        /** VendorStoreProfileResponse */
+        VendorStoreProfileResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Username */
+            username: string;
+            /** Full Name */
+            full_name: string;
+            /** Avatar Url */
+            avatar_url?: string | null;
+            /** Aba Qr Url */
+            aba_qr_url?: string | null;
+        };
+        /** WishlistIdsResponse */
+        WishlistIdsResponse: {
+            /** Product Ids */
+            product_ids: string[];
+        };
+        /** WishlistItemResponse */
+        WishlistItemResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            product: components["schemas"]["WishlistProductResponse"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** WishlistProductResponse */
+        WishlistProductResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+            /** Base Price */
+            base_price: string;
+            /** Sale Price */
+            sale_price?: string | null;
+            /** Average Rating */
+            average_rating: string;
+            /** Review Count */
+            review_count: number;
+            /** Is Featured */
+            is_featured: boolean;
+            /** Is Active */
+            is_active: boolean;
+            vendor: components["schemas"]["StoreVendorResponse"];
+            /** Primary Image */
+            readonly primary_image: string | null;
         };
     };
     responses: never;
@@ -3696,6 +4458,174 @@ export interface operations {
             };
         };
     };
+    list_saved_payment_methods_api_v1_users_me_payment_methods_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedPaymentMethodResponse"][];
+                };
+            };
+        };
+    };
+    create_payment_method_setup_intent_api_v1_users_me_payment_methods_setup_intent_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentMethodSetupResponse"];
+                };
+            };
+        };
+    };
+    sync_saved_payment_method_api_v1_users_me_payment_methods_sync_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaymentMethodSyncRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedPaymentMethodResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_saved_payment_method_api_v1_users_me_payment_methods__payment_method_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                payment_method_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_saved_payment_method_api_v1_users_me_payment_methods__payment_method_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                payment_method_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SavedPaymentMethodUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedPaymentMethodResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_default_payment_method_api_v1_users_me_payment_methods__payment_method_id__default_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                payment_method_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedPaymentMethodResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_categories_api_v1_categories_get: {
         parameters: {
             query?: {
@@ -3978,6 +4908,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProductDetailResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_storefront_api_v1_products_store__username__get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+                sort_by?: string;
+                sort_dir?: string;
+            };
+            header?: never;
+            path: {
+                username: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorefrontResponse"];
                 };
             };
             /** @description Validation Error */
@@ -5008,10 +5974,42 @@ export interface operations {
             };
         };
     };
+    list_active_coupons_api_v1_coupons_active_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CouponPublicResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_coupons_api_v1_coupons_get: {
         parameters: {
             query?: {
                 limit?: number;
+                include_inactive?: boolean;
             };
             header?: never;
             path?: never;
@@ -5351,7 +6349,71 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/json": components["schemas"]["PaymentInitiationResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    complete_payment_api_v1_payments_complete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaymentCompletionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
                     "application/json": components["schemas"]["PaymentResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mark_aba_payment_submitted_api_v1_payments_orders__order_id__aba_submitted_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AbaPaymentSubmissionResponse"];
                 };
             };
             /** @description Validation Error */
@@ -5436,6 +6498,37 @@ export interface operations {
             query?: never;
             header: {
                 "stripe-signature": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    aba_payway_webhook_api_v1_payments_webhooks_aba_payway_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-payway-hmac-sha512"?: string;
             };
             path?: never;
             cookie?: never;
@@ -6102,6 +7195,204 @@ export interface operations {
             };
         };
     };
+    list_wishlist_api_v1_wishlist_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedResponse_WishlistItemResponse_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_wishlist_product_ids_api_v1_wishlist_ids_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WishlistIdsResponse"];
+                };
+            };
+        };
+    };
+    add_to_wishlist_api_v1_wishlist__product_id__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WishlistItemResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_from_wishlist_api_v1_wishlist__product_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    vendor_profile_api_v1_vendor_profile_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorStoreProfileResponse"];
+                };
+            };
+        };
+    };
+    upload_store_avatar_api_v1_vendor_profile_avatar_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_store_avatar_api_v1_vendor_profile_avatar_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorStoreProfileResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_aba_qr_api_v1_vendor_profile_aba_qr_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_aba_qr_api_v1_vendor_profile_aba_qr_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorStoreProfileResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     dashboard_api_v1_vendor_dashboard_get: {
         parameters: {
             query?: never;
@@ -6233,6 +7524,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    confirm_aba_payment_api_v1_vendor_orders__order_id__confirm_aba_payment_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorPaymentConfirmationResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_order_status_api_v1_vendor_orders__order_id__status_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderStatusRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VendorOrderStatusUpdateResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -6405,6 +7762,75 @@ export interface operations {
             header?: never;
             path: {
                 vendor_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VendorStatusRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_customers_api_v1_admin_customers_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+                active_only?: boolean;
+                search?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedResponse_UserResponse_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_customer_status_api_v1_admin_customers__customer_id__status_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                customer_id: string;
             };
             cookie?: never;
         };
