@@ -22,6 +22,7 @@ from app.models.inventory.inventory import Inventory
 from app.repositories.base import PageResult
 from app.repositories.category_repository import CategoryRepository
 from app.repositories.product_repository import ProductRepository
+from app.repositories.user_repository import UserRepository
 from app.schemas.inventory import InventoryAdjustmentRequest
 from app.schemas.product import ProductCreateRequest, ProductUpdateRequest
 from app.services.common import actor_id, actor_role, slugify
@@ -52,6 +53,7 @@ class ProductService:
         self._db = db
         self._products = ProductRepository(db)
         self._categories = CategoryRepository(db)
+        self._users = UserRepository(db)
         self._inventory = InventoryService(db)
 
     async def get_by_slug(
@@ -86,6 +88,29 @@ class ProductService:
         **filters,
     ) -> PageResult[Product]:
         return await self._products.search(**filters)
+
+    async def storefront(
+        self,
+        username: str,
+        *,
+        page: int = 1,
+        page_size: int = 24,
+        sort_by: str = "created_at",
+        sort_dir: str = "desc",
+    ) -> dict:
+        vendor = await self._users.get_by_username(username)
+        if vendor is None or vendor.role != UserRole.VENDOR or not vendor.is_active:
+            raise NotFoundException("Store", username)
+
+        products = await self._products.search(
+            vendor_id=vendor.id,
+            active_only=True,
+            page=page,
+            page_size=page_size,
+            sort_by=sort_by,
+            sort_dir=sort_dir,
+        )
+        return {"vendor": vendor, **products}
 
     async def create(
         self,

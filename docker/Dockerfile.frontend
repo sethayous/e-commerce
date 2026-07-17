@@ -1,84 +1,93 @@
+# syntax=docker/dockerfile:1
+
 # ════════════════════════════════════════════════════════════════════
-# Dockerfile.frontend — Next.js 16 (Multi-stage)
+# Dockerfile.frontend — Next.js 16 multi-stage image
 # ════════════════════════════════════════════════════════════════════
-# Stages:
-#   deps          – install dependencies (cached layer)
-#   development   – dev server with hot reload
-#   builder       – production build
-#   production    – minimal runtime image (non-root)
-#
-# Uses the lockfile when present and retains a development fallback for
-# projects that have not committed package-lock.json yet.
+# Targets:
+#   development — local Docker Compose development server
+#   production  — minimal standalone Next.js runtime
 
 FROM node:24-alpine AS base
+
 WORKDIR /app
+
 ENV NEXT_TELEMETRY_DISABLED=1
+
 RUN apk add --no-cache libc6-compat
 
 
 # ═══════════════════════════════════════
+# Install all dependencies required by both development and build.
 FROM base AS deps
 
-COPY package*.json ./
+COPY package.json package-lock.json ./
+
 RUN npm config set registry https://registry.npmjs.org/ \
     && npm config delete proxy \
     && npm config delete https-proxy \
-    && if [ -f package-lock.json ]; then \
-         npm ci --legacy-peer-deps; \
-       else \
-         npm install --legacy-peer-deps; \
-       fi
+    && npm ci --legacy-peer-deps --no-audit --no-fund
 
 
 # ═══════════════════════════════════════
+# Local development target used by docker-compose.yml.
 FROM base AS development
+
+ENV NODE_ENV=development \
+    PORT=3000 \
+    HOSTNAME=0.0.0.0
 
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
 EXPOSE 3000
-ENV PORT=3000 \
-    HOSTNAME="0.0.0.0"
 
 CMD ["npm", "run", "dev"]
 
 
 # ═══════════════════════════════════════
+# Compile the optimized standalone Next.js application.
 FROM base AS builder
+
+ENV NODE_ENV=production
 
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
-ARG NEXT_PUBLIC_API_URL
+ARG NEXT_PUBLIC_API_URL=/api
 ARG NEXT_PUBLIC_APP_NAME="PhsarKhmer Smart E-Commerce"
-ARG NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY
-ARG NEXT_PUBLIC_PAYPAL_CLIENT_ID
+ARG NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=""
+ARG NEXT_PUBLIC_PAYPAL_CLIENT_ID=""
+ARG API_URL=http://api:8000/api/v1
 
-ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL \
-    NEXT_PUBLIC_APP_NAME=$NEXT_PUBLIC_APP_NAME \
-    NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=$NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY \
-    NEXT_PUBLIC_PAYPAL_CLIENT_ID=$NEXT_PUBLIC_PAYPAL_CLIENT_ID
+ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL} \
+    NEXT_PUBLIC_APP_NAME=${NEXT_PUBLIC_APP_NAME} \
+    NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=${NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY} \
+    NEXT_PUBLIC_PAYPAL_CLIENT_ID=${NEXT_PUBLIC_PAYPAL_CLIENT_ID} \
+    API_URL=${API_URL}
 
 RUN npm run build
 
 
-# # ═══════════════════════════════════════
-# FROM base AS production
+# ═══════════════════════════════════════
+# Minimal non-root runtime image.
+FROM node:24-alpine AS production
 
-# # Create non-root user
-# RUN addgroup --system --gid 1001 nodejs && \
-#     adduser  --system --uid  1001 nextjs
+WORKDIR /app
 
-# # Copy built output (standalone mode)
-# COPY --from=builder /app/public ./public
-# COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
-# COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
+ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1 \
+    PORT=3000 \
+    HOSTNAME=0.0.0.0
 
-# USER nextjs
+RUN addgroup --system --gid 1001 nodejs \
+    && adduser --system --uid 1001 --ingroup nodejs nextjs
 
-# EXPOSE 3000
-# ENV PORT=3000 \
-#     HOSTNAME="0.0.0.0" \
-#     NODE_ENV=production
+COPY --from=builder --chown=nextjs:nodejs /app/public ./public
+COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
+COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 
-# CMD ["node", "server.js"]
+USER nextjs
+
+EXPOSE 3000
+
+CMD ["node", "server.js"]

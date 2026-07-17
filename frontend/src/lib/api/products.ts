@@ -11,6 +11,7 @@ import type {
   ProductVariantCreateRequest,
   ProductVariantUpdateRequest,
   RecommendationResponse,
+  StorefrontResponse,
 } from "@/src/types/api";
 import { apiFetch, buildQuery, jsonBody } from "./client";
 
@@ -23,6 +24,13 @@ export const productsApi = {
     apiFetch<ProductDetail>(`/products/slug/${encodeURIComponent(slug)}`),
   get: (slug: string) =>
     apiFetch<ProductDetail>(`/products/slug/${encodeURIComponent(slug)}`),
+  store: (
+    username: string,
+    params: Pick<ProductListParams, "page" | "page_size" | "sort_by" | "sort_dir"> = {},
+  ) =>
+    apiFetch<StorefrontResponse>(
+      `/products/store/${encodeURIComponent(username)}${buildQuery(params as Record<string, unknown>)}`,
+    ),
   create: (payload: ProductCreateRequest) =>
     apiFetch<ProductDetail>("/products", {
       method: "POST",

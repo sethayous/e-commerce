@@ -27,6 +27,7 @@ from app.schemas.product import (
     ProductDetailResponse,
     ProductImageResponse,
     ProductListItem,
+    StorefrontResponse,
     ProductUpdateRequest,
     ProductVariantResponse,
 )
@@ -80,6 +81,27 @@ async def list_products(
 @router.get("/slug/{slug}", response_model=ProductDetailResponse)
 async def get_product(slug: str, db: AsyncSession = Depends(get_db)):
     return await ProductService(db).get_by_slug(slug, track_view=True)
+
+
+@router.get("/store/{username}", response_model=StorefrontResponse)
+async def get_storefront(
+    username: str,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=24, ge=1, le=100),
+    sort_by: str = Query(
+        default="created_at",
+        pattern="^(created_at|base_price|average_rating|view_count)$",
+    ),
+    sort_dir: str = Query(default="desc", pattern="^(asc|desc)$"),
+    db: AsyncSession = Depends(get_db),
+):
+    return await ProductService(db).storefront(
+        username,
+        page=page,
+        page_size=page_size,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+    )
 
 
 @router.post(

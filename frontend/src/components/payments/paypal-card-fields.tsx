@@ -4,25 +4,35 @@ import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, LoaderCircle } from "lucide-react";
 
 type PayPalApprovalData = { orderID: string };
-
-type PayPalField = {
-  render: (selector: string) => Promise<void>;
+type PayPalFieldState = { isFormValid?: boolean };
+type PayPalFieldOptions = {
+  placeholder?: string;
+  style?: Record<string, Record<string, string>>;
 };
-
+type PayPalField = {
+  render: (target: HTMLElement | string) => Promise<void>;
+  close?: () => void;
+  focus?: () => void;
+};
 type PayPalCardFieldsInstance = {
   isEligible: () => boolean;
-  NameField: () => PayPalField;
-  NumberField: () => PayPalField;
-  ExpiryField: () => PayPalField;
-  CVVField: () => PayPalField;
+  NameField: (options?: PayPalFieldOptions) => PayPalField;
+  NumberField: (options?: PayPalFieldOptions) => PayPalField;
+  ExpiryField: (options?: PayPalFieldOptions) => PayPalField;
+  CVVField: (options?: PayPalFieldOptions) => PayPalField;
+  getState?: () => Promise<PayPalFieldState>;
   submit: () => Promise<void>;
 };
-
 type PayPalNamespace = {
   CardFields: (options: {
     createOrder: () => Promise<string>;
     onApprove: (data: PayPalApprovalData) => Promise<void>;
     onError: (error: unknown) => void;
+    inputEvents?: {
+      onChange?: (state: PayPalFieldState) => void;
+      onFocus?: () => void;
+      onBlur?: () => void;
+    };
     style?: Record<string, Record<string, string>>;
   }) => PayPalCardFieldsInstance;
 };
@@ -34,46 +44,52 @@ declare global {
 }
 
 let paypalScriptPromise: Promise<void> | null = null;
+let paypalScriptKey = "";
 
 function loadPayPalScript(clientId: string, clientToken: string): Promise<void> {
-  if (window.paypal?.CardFields) return Promise.resolve();
-  if (paypalScriptPromise) return paypalScriptPromise;
+  const key = `${clientId}:${clientToken}`;
+  const existing = document.querySelector<HTMLScriptElement>(
+    "script[data-phsarkhmer-paypal-card-fields]",
+  );
 
-  const promise = new Promise<void>((resolve, reject) => {
-    const existing = document.querySelector<HTMLScriptElement>(
-      "script[data-phsarkhmer-paypal-card-fields]",
-    );
-    if (existing) {
-      existing.addEventListener("load", () => resolve(), { once: true });
-      existing.addEventListener(
-        "error",
-        () => reject(new Error("Could not load PayPal card fields.")),
-        { once: true },
-      );
-      return;
-    }
+  if (window.paypal?.CardFields && existing?.dataset.paypalKey === key) {
+    return Promise.resolve();
+  }
+  if (paypalScriptPromise && paypalScriptKey === key) return paypalScriptPromise;
 
+  if (existing) existing.remove();
+  if (window.paypal) delete window.paypal;
+  paypalScriptPromise = null;
+  paypalScriptKey = key;
+
+  paypalScriptPromise = new Promise<void>((resolve, reject) => {
     const query = new URLSearchParams({
       "client-id": clientId,
       components: "card-fields",
       currency: "USD",
       intent: "capture",
+      commit: "true",
     });
     const script = document.createElement("script");
     script.src = `https://www.paypal.com/sdk/js?${query.toString()}`;
     script.async = true;
-    script.dataset.clientToken = clientToken;
+    script.setAttribute("data-client-token", clientToken);
+    script.setAttribute("data-page-type", "checkout");
     script.dataset.phsarkhmerPaypalCardFields = "true";
-    script.onload = () => resolve();
+    script.dataset.paypalKey = key;
+    script.onload = () => {
+      if (window.paypal?.CardFields) resolve();
+      else reject(new Error("PayPal loaded without the Card Fields component."));
+    };
     script.onerror = () => reject(new Error("Could not load PayPal card fields."));
     document.head.appendChild(script);
   }).catch((error: unknown) => {
     paypalScriptPromise = null;
+    paypalScriptKey = "";
     throw error;
   });
 
-  paypalScriptPromise = promise;
-  return promise;
+  return paypalScriptPromise;
 }
 
 interface PayPalCardFieldsProps {
@@ -83,6 +99,18 @@ interface PayPalCardFieldsProps {
   onError: (message: string) => void;
 }
 
+const fieldStyle = {
+  input: {
+    "font-size": "16px",
+    "font-family": "Arial, sans-serif",
+    color: "#111827",
+    padding: "12px",
+    "line-height": "24px",
+  },
+  ".invalid": { color: "#dc2626" },
+  ":focus": { color: "#111827" },
+};
+
 export function PayPalCardFields({
   paypalOrderId,
   clientToken,
@@ -91,25 +119,37 @@ export function PayPalCardFields({
 }: PayPalCardFieldsProps) {
   const clientId = process.env.NEXT_PUBLIC_PAYPAL_CLIENT_ID ?? "";
   const cardFieldsRef = useRef<PayPalCardFieldsInstance | null>(null);
-  const initializedRef = useRef(false);
+  const renderedFieldsRef = useRef<PayPalField[]>([]);
+  const nameRef = useRef<HTMLDivElement>(null);
+  const numberRef = useRef<HTMLDivElement>(null);
+  const expiryRef = useRef<HTMLDivElement>(null);
+  const cvvRef = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [eligible, setEligible] = useState(true);
   const [ready, setReady] = useState(false);
+  const [formValid, setFormValid] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!clientId || !clientToken || initializedRef.current) {
+    if (!clientId || !clientToken) {
       setLoading(false);
       return;
     }
 
     let active = true;
-    initializedRef.current = true;
+    setLoading(true);
+    setReady(false);
+    setFormValid(false);
+    setError(null);
 
     void loadPayPalScript(clientId, clientToken)
       .then(async () => {
         if (!active || !window.paypal?.CardFields) return;
+        if (!nameRef.current || !numberRef.current || !expiryRef.current || !cvvRef.current) {
+          throw new Error("PayPal card field containers are unavailable.");
+        }
+
         const instance = window.paypal.CardFields({
           createOrder: async () => paypalOrderId,
           onApprove: async (data) => onApprove(data.orderID),
@@ -121,13 +161,10 @@ export function PayPalCardFields({
             setError(message);
             onError(message);
           },
-          style: {
-            input: {
-              "font-size": "16px",
-              color: "#111827",
-            },
-            ".invalid": { color: "#dc2626" },
+          inputEvents: {
+            onChange: (state) => setFormValid(Boolean(state.isFormValid)),
           },
+          style: fieldStyle,
         });
 
         if (!instance.isEligible()) {
@@ -135,14 +172,25 @@ export function PayPalCardFields({
           return;
         }
 
+        const fields = [
+          instance.NameField({ placeholder: "Name on card", style: fieldStyle }),
+          instance.NumberField({ placeholder: "Card number", style: fieldStyle }),
+          instance.ExpiryField({ placeholder: "MM/YY", style: fieldStyle }),
+          instance.CVVField({ placeholder: "CVV", style: fieldStyle }),
+        ];
+        renderedFieldsRef.current = fields;
         cardFieldsRef.current = instance;
+
         await Promise.all([
-          instance.NameField().render("#paypal-card-name"),
-          instance.NumberField().render("#paypal-card-number"),
-          instance.ExpiryField().render("#paypal-card-expiry"),
-          instance.CVVField().render("#paypal-card-cvv"),
+          fields[0].render(nameRef.current),
+          fields[1].render(numberRef.current),
+          fields[2].render(expiryRef.current),
+          fields[3].render(cvvRef.current),
         ]);
-        if (active) setReady(true);
+
+        if (!active) return;
+        setReady(true);
+        fields[1].focus?.();
       })
       .catch((reason: unknown) => {
         const message =
@@ -158,6 +206,9 @@ export function PayPalCardFields({
 
     return () => {
       active = false;
+      for (const field of renderedFieldsRef.current) field.close?.();
+      renderedFieldsRef.current = [];
+      cardFieldsRef.current = null;
     };
   }, [clientId, clientToken, onApprove, onError, paypalOrderId]);
 
@@ -166,6 +217,10 @@ export function PayPalCardFields({
     setSubmitting(true);
     setError(null);
     try {
+      const state = await cardFieldsRef.current.getState?.();
+      if (state && !state.isFormValid) {
+        throw new Error("Please complete all card fields with valid details.");
+      }
       await cardFieldsRef.current.submit();
     } catch (reason) {
       const message =
@@ -182,20 +237,10 @@ export function PayPalCardFields({
   if (!clientId || !clientToken) {
     return (
       <PaymentError>
-        PayPal card entry is not configured. Add
-        {" "}
+        PayPal card entry is not configured. Add{" "}
         <code>NEXT_PUBLIC_PAYPAL_CLIENT_ID</code> to the frontend environment and
         confirm that the backend can generate a PayPal client token.
       </PaymentError>
-    );
-  }
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center gap-2 py-10 text-sm text-gray-500">
-        <LoaderCircle className="h-5 w-5 animate-spin" /> Loading secure PayPal
-        card fields…
-      </div>
     );
   }
 
@@ -211,42 +256,55 @@ export function PayPalCardFields({
 
   return (
     <div className="space-y-4">
-      <div>
-        <label className="mb-1.5 block text-xs font-semibold text-gray-700 dark:text-gray-300">
-          Name on card
-        </label>
-        <div id="paypal-card-name" className="h-12 rounded-xl border border-gray-200 bg-white px-3 py-3 dark:border-gray-700" />
-      </div>
-      <div>
-        <label className="mb-1.5 block text-xs font-semibold text-gray-700 dark:text-gray-300">
-          Card number
-        </label>
-        <div id="paypal-card-number" className="h-12 rounded-xl border border-gray-200 bg-white px-3 py-3 dark:border-gray-700" />
-      </div>
+      {loading && (
+        <div className="flex items-center justify-center gap-2 py-3 text-sm text-gray-500">
+          <LoaderCircle className="h-5 w-5 animate-spin" /> Loading secure PayPal
+          card fields…
+        </div>
+      )}
+
+      <PayPalField label="Name on card" fieldRef={nameRef} />
+      <PayPalField label="Card number" fieldRef={numberRef} />
       <div className="grid grid-cols-2 gap-4">
-        <div>
-          <label className="mb-1.5 block text-xs font-semibold text-gray-700 dark:text-gray-300">
-            Expiry
-          </label>
-          <div id="paypal-card-expiry" className="h-12 rounded-xl border border-gray-200 bg-white px-3 py-3 dark:border-gray-700" />
-        </div>
-        <div>
-          <label className="mb-1.5 block text-xs font-semibold text-gray-700 dark:text-gray-300">
-            Security code
-          </label>
-          <div id="paypal-card-cvv" className="h-12 rounded-xl border border-gray-200 bg-white px-3 py-3 dark:border-gray-700" />
-        </div>
+        <PayPalField label="Expiry" fieldRef={expiryRef} />
+        <PayPalField label="Security code" fieldRef={cvvRef} />
       </div>
+
       {error && <p className="text-sm text-red-600">{error}</p>}
       <button
         type="button"
         onClick={() => void submit()}
-        disabled={submitting || !ready}
-        className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0070ba] px-5 py-3 font-semibold text-white hover:bg-[#005ea6] disabled:opacity-60"
+        disabled={submitting || !ready || !formValid}
+        className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0070ba] px-5 py-3 font-semibold text-white hover:bg-[#005ea6] disabled:cursor-not-allowed disabled:opacity-60"
       >
         {submitting && <LoaderCircle className="h-4 w-4 animate-spin" />}
         {submitting ? "Processing card…" : "Pay with Credit / Debit Card"}
       </button>
+      {ready && !formValid && (
+        <p className="text-center text-xs text-gray-400">
+          Enter valid details in every required field to continue.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function PayPalField({
+  label,
+  fieldRef,
+}: {
+  label: string;
+  fieldRef: React.RefObject<HTMLDivElement | null>;
+}) {
+  return (
+    <div>
+      <label className="mb-1.5 block text-xs font-semibold text-gray-700 dark:text-gray-300">
+        {label}
+      </label>
+      <div
+        ref={fieldRef}
+        className="relative min-h-12 overflow-hidden rounded-xl border border-gray-200 bg-white transition-colors focus-within:border-[#0070ba] focus-within:ring-2 focus-within:ring-[#0070ba]/20 dark:border-gray-700 [&>iframe]:absolute [&>iframe]:inset-0 [&>iframe]:h-full [&>iframe]:w-full [&>iframe]:pointer-events-auto"
+      />
     </div>
   );
 }

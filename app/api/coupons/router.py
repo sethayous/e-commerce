@@ -9,7 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.contracts import CouponCodeRequest
 from app.core.database.session import get_db
 from app.core.security.dependencies import AdminUser
-from app.schemas.coupon import CouponCreateRequest, CouponResponse, CouponUpdateRequest
+from app.schemas.coupon import (
+    CouponCreateRequest,
+    CouponPublicResponse,
+    CouponResponse,
+    CouponUpdateRequest,
+)
 from app.services.coupon_service import CouponService
 
 router = APIRouter(prefix="/coupons", tags=["Coupons"])
@@ -22,6 +27,14 @@ async def validate_coupon(
     db: AsyncSession = Depends(get_db),
 ):
     return await CouponService(db).validate_only(payload.code, subtotal)
+
+
+@router.get("/active", response_model=list[CouponPublicResponse])
+async def list_active_coupons(
+    limit: int = Query(default=100, ge=1, le=500),
+    db: AsyncSession = Depends(get_db),
+):
+    return await CouponService(db).list_active(limit=limit)
 
 
 @router.get("", response_model=list[CouponResponse])

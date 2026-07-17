@@ -36,13 +36,23 @@ export type ProductImage = Schema["ProductImageResponse"];
 export type VariantInventory = Schema["VariantInventoryResponse"];
 export type ProductVariant = Schema["ProductVariantResponse"];
 export type ProductListItem = Schema["ProductListItem"];
+export interface StoreVendor {
+  id: string;
+  username: string;
+  full_name: string;
+  avatar_url?: string | null;
+}
 export type ProductDetail = Omit<
   Schema["ProductDetailResponse"],
-  "images" | "variants"
+  "images" | "variants" | "vendor"
 > & {
   images: ProductImage[];
   variants: ProductVariant[];
+  vendor: StoreVendor;
 };
+export interface StorefrontResponse extends PaginatedResponse<ProductListItem> {
+  vendor: StoreVendor;
+}
 export type ProductCreateRequest = Schema["ProductCreateRequest"];
 export type ProductUpdateRequest = Schema["ProductUpdateRequest"];
 export type ProductVariantCreateRequest =
@@ -161,5 +171,17 @@ export type ChatMessageRequest = Schema["ChatMessageRequest"];
 
 // Coupons
 export type Coupon = Schema["CouponResponse"];
+export interface CouponPublic {
+  id: string;
+  code: string;
+  description?: string | null;
+  discount_type: "percentage" | "fixed";
+  discount_value: string;
+  minimum_order_amount: string;
+  max_uses?: number | null;
+  current_uses: number;
+  starts_at?: string | null;
+  expires_at?: string | null;
+}
 export type CouponCreateRequest = Schema["CouponCreateRequest"];
 export type CouponUpdateRequest = Schema["CouponUpdateRequest"];

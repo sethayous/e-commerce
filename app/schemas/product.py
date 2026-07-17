@@ -66,6 +66,15 @@ class ProductListItem(BaseModel):
         )
 
 
+class StoreVendorResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    username: str
+    full_name: str
+    avatar_url: str | None = None
+
+
 class ProductDetailResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -84,6 +93,7 @@ class ProductDetailResponse(BaseModel):
 
     images: list[ProductImageResponse] = Field(default_factory=list)
     variants: list[ProductVariantResponse] = Field(default_factory=list)
+    vendor: StoreVendorResponse
 
     created_at: datetime
 
@@ -175,3 +185,12 @@ class ProductUpdateRequest(BaseModel):
             raise ValueError("sale_price must be less than base_price")
 
         return self
+
+
+class StorefrontResponse(BaseModel):
+    vendor: StoreVendorResponse
+    items: list[ProductListItem]
+    total: int
+    page: int
+    page_size: int
+    pages: int
