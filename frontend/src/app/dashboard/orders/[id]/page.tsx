@@ -7,6 +7,7 @@ import Image from "next/image";
 import toast from "react-hot-toast";
 import { api } from "@/src/lib/api-client";
 import { resolveMediaUrl } from "@/src/lib/api/client";
+import { groupFulfillmentsByStore } from "@/src/lib/orders/group-fulfillments";
 import {
   useHasHydrated,
   useIsAuthenticated,
@@ -161,13 +162,15 @@ export default function OrderDetailPage() {
       </div>
     );
 
+  const storeFulfillments = groupFulfillmentsByStore(order.fulfillments);
   const isCancellable =
     ["pending", "confirmed"].includes(order.status) &&
     payment?.status !== "succeeded" &&
     payment?.status !== "partially_refunded" &&
-    order.fulfillments.every((fulfillment) =>
+    storeFulfillments.every((fulfillment) =>
       ["pending", "confirmed", "cancelled"].includes(fulfillment.status),
     );
+
   const isCancelled = order.status === "cancelled";
   const isDelivered = order.status === "delivered";
 
@@ -236,7 +239,7 @@ export default function OrderDetailPage() {
           <h2 className="font-semibold text-gray-900 dark:text-white">
             Store fulfillment progress
           </h2>
-          {order.fulfillments.map((fulfillment) => {
+          {storeFulfillments.map((fulfillment) => {
             const currentStep = getStepIndex(fulfillment.status);
             return (
               <section
@@ -439,7 +442,7 @@ export default function OrderDetailPage() {
                     </p>
                   </div>
                   <div className="grid gap-4 sm:grid-cols-2">
-                    {order.fulfillments.map((fulfillment) => (
+                    {storeFulfillments.map((fulfillment) => (
                       <div
                         key={fulfillment.id}
                         className="rounded-xl border border-gray-100 p-3 dark:border-gray-800"
@@ -478,7 +481,7 @@ export default function OrderDetailPage() {
                       </div>
                     ))}
                   </div>
-                  {order.fulfillments.some(
+                  {storeFulfillments.some(
                     (fulfillment) =>
                       fulfillment.payment_status !== "succeeded" &&
                       !fulfillment.payment_submitted_at,

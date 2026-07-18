@@ -5,6 +5,7 @@ import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { api } from "@/src/lib/api-client";
 import { resolveMediaUrl } from "@/src/lib/api/client";
+import { groupFulfillmentsByStore } from "@/src/lib/orders/group-fulfillments";
 import {
   useHasHydrated,
   useIsAuthenticated,
@@ -249,7 +250,7 @@ export default function CustomerDashboardPage() {
                       {order.items.length !== 1 ? "s" : ""}
                     </p>
                     <div className="mt-2 flex flex-wrap gap-1.5">
-                      {order.fulfillments.map((fulfillment) => {
+                      {groupFulfillmentsByStore(order.fulfillments).map((fulfillment) => {
                         const fulfillmentConfig =
                           STATUS_CONFIG[fulfillment.status] ?? STATUS_CONFIG.pending;
                         return (

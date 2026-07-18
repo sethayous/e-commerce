@@ -37,6 +37,21 @@ class OrderFulfillmentRepository(BaseRepository[OrderFulfillment]):
         *,
         for_update: bool = False,
     ) -> OrderFulfillment | None:
+        fulfillments = await self.list_for_vendor_order(
+            vendor_id,
+            order_id,
+            for_update=for_update,
+        )
+        return fulfillments[0] if fulfillments else None
+
+    async def list_for_vendor_order(
+        self,
+        vendor_id: UUID,
+        order_id: UUID,
+        *,
+        for_update: bool = False,
+    ) -> list[OrderFulfillment]:
+        """Return every legacy/current fulfillment for one store in an order."""
         stmt = (
             select(OrderFulfillment)
             .where(
@@ -44,11 +59,12 @@ class OrderFulfillmentRepository(BaseRepository[OrderFulfillment]):
                 OrderFulfillment.order_id == order_id,
             )
             .options(*_fulfillment_options())
+            .order_by(OrderFulfillment.created_at, OrderFulfillment.id)
         )
         if for_update:
             stmt = stmt.with_for_update()
         result = await self._db.execute(stmt)
-        return result.unique().scalar_one_or_none()
+        return list(result.unique().scalars().all())
 
     async def list_for_order(
         self,
