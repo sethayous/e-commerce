@@ -1,84 +1,55 @@
 #!/usr/bin/env python3
-"""
-Seeds new products for a set of vendors — the additive, "10 per vendor"
-part of the brief.
+"""Upsert a deterministic, variant-rich catalog for every demo vendor.
 
-Each vendor (see seed_vendors_data.SeededVendor) has a specialty category.
-For that category we build product names by combining a brand + adjective +
-"noun" (base product type), e.g. "Nova Pro Wireless Earbuds", drawn from
-category-specific word pools below. This keeps every run's output feeling
-hand-written instead of templated, while scaling to however many products a
-user wants to generate — including *many* re-runs — without the pools ever
-running dry.
-
-Two layers keep products "a little different" and, where possible, genuinely
-new (per the brief):
-
-  1. Within a single run, `used_nouns` tracks which base product types have
-     already been picked for each category, so two vendors sharing a
-     category don't both get e.g. "Wireless Earbuds" — each gets a
-     different base item where the pool allows it.
-  2. Every product's slug/SKU is guaranteed unique against the whole
-     database (see utils.unique_slug / unique_sku), so even once a
-     category's noun pool is exhausted (after enough re-runs) and nouns
-     start repeating, a fresh brand + adjective pairing still means no two
-     products are ever literally identical.
-
-Books don't fit the brand/adjective/noun shape (nobody buys a "Nova Pro
-Book"), so they get their own generator using title/author/genre instead.
+Each product receives a unique local image and multiple purchasable variants.
+Variant attributes are real option dimensions (for example Color and Size),
+with one inventory row per combination. Existing seed variants are updated in
+place so rerunning the script does not break cart or order references.
 """
 
 from __future__ import annotations
 
-# --- Make the repo root importable (so `app.*` imports below resolve) -----
+import asyncio
+import itertools
 import os
+import re
 import sys
+from dataclasses import dataclass
+from decimal import Decimal
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import asyncio
-import random
-import re
-from collections import defaultdict
-
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
-from app.models.auth.user import User
 from app.models.catalog.category import Category
 from app.models.catalog.product import Product
 from app.models.catalog.product_image import ProductImage
 from app.models.catalog.product_variant import ProductVariant
 from app.models.enums.inventory import InventoryTransactionType
-from app.models.enums.user import UserRole
 from app.models.inventory.inventory import Inventory
 from app.models.inventory.inventory_transaction import InventoryTransaction
-from seed_categories import CATEGORIES, CATEGORY_IMAGES
+from seed_assets import AssetRequest, ensure_assets
 from utils import (
     SeededVendor,
     build_engine_and_factory,
-    get_existing_product_skus,
-    get_existing_product_slugs,
     maybe_sale_price,
-    random_person_name,
     random_price,
-    random_rating,
+    round_money,
+    seeded_rng,
     slugify,
     step,
     success,
-    unique_sku,
-    unique_slug,
 )
 
-# ── Product word pools, one entry per non-book category ─────────────────────
-#
-# Product name = "{brand} {adjective} {noun}", e.g. "Northfield Heritage
-# Denim Jacket". 10 brands x 10 adjectives x 15 nouns = 1,500 combinations
-# per category before anything repeats verbatim.
+PRODUCTS_PER_VENDOR = 10
+
 CATEGORY_THEMES: dict[str, dict] = {
     "electronics": {
         "code": "ELEC",
-        "price_range": (19.99, 349.99),
+        "price": (24.0, 420.0),
+        "brands": ["SokTech", "Angkor Digital", "MekongGear", "NovaKH"],
         "nouns": [
             "Wireless Earbuds",
             "Mechanical Keyboard",
@@ -92,731 +63,592 @@ CATEGORY_THEMES: dict[str, dict] = {
             "Home Security Camera",
             "Smart LED Light Strip",
             "USB-C Hub",
-            "Fitness Tracker Band",
-            "Portable SSD Drive",
+            "Fitness Tracker",
+            "Portable SSD",
             "Mini Projector",
-        ],
-        "brands": [
-            "Nova",
-            "Pulse",
-            "Vertex",
-            "Orbit",
-            "Zenith",
-            "Quantum",
-            "Apex",
-            "Fusion",
-            "Nimbus",
-            "Volt",
-        ],
-        "adjectives": [
-            "Pro",
-            "Elite",
-            "Ultra",
-            "Max",
-            "Air",
-            "X-Series",
-            "2.0",
-            "Lite",
-            "Plus",
-            "Studio",
+            "Tablet Stand",
+            "Wi-Fi Router",
+            "Action Camera",
+            "Laptop Cooling Pad",
+            "Smart Doorbell",
         ],
     },
     "clothing": {
-        "code": "CLTH",
-        "price_range": (14.99, 149.99),
+        "code": "CLOT",
+        "price": (12.0, 95.0),
+        "brands": ["Mekong Wear", "Silk Road", "Tonle Apparel", "Sovann Style"],
         "nouns": [
-            "Denim Jacket",
-            "Wool Sweater",
-            "Running Shorts",
-            "Flannel Shirt",
-            "Linen Trousers",
-            "Puffer Vest",
-            "Graphic Hoodie",
-            "Chino Pants",
-            "Silk Scarf",
-            "Leather Belt",
-            "Cargo Pants",
-            "Knit Beanie",
-            "Athletic Joggers",
-            "Trench Coat",
+            "Classic Cotton T-Shirt",
+            "Oversized Graphic T-Shirt",
             "Polo Shirt",
+            "Oxford Shirt",
+            "Linen Shirt",
+            "Denim Jacket",
+            "Lightweight Hoodie",
+            "Crewneck Sweatshirt",
+            "Cargo Pants",
+            "Slim Chino Pants",
+            "Straight Jeans",
+            "Pleated Skirt",
+            "Summer Dress",
+            "Casual Blazer",
+            "Training Shorts",
+            "Traditional-Inspired Shirt",
+            "Everyday Cardigan",
+            "Workwear Jacket",
+            "Relaxed Joggers",
+            "Long-Sleeve Tee",
         ],
-        "brands": [
-            "Northfield",
-            "Harbor & Co",
-            "Wildwood",
-            "Meridian",
-            "Birchline",
-            "Coastal",
-            "Ironwood",
-            "Alderbrook",
-            "Sablewood",
-            "Elmstead",
-        ],
-        "adjectives": [
-            "Classic",
-            "Heritage",
-            "Modern Fit",
-            "Relaxed",
-            "Tailored",
-            "Everyday",
-            "Signature",
-            "Original",
-            "Essential",
-            "Premium",
+    },
+    "books": {
+        "code": "BOOK",
+        "price": (8.0, 32.0),
+        "brands": ["Mekong Press", "Angkor Books", "Tonle Publishing"],
+        "nouns": [
+            "The Quiet River",
+            "Modern Cambodian Entrepreneurship",
+            "Practical Machine Learning",
+            "The Hidden Temple",
+            "Leadership With Purpose",
+            "The Digital Marketplace",
+            "Stories From The Mekong",
+            "Clean Python Architecture",
+            "Mindful Productivity",
+            "The Last Monsoon",
         ],
     },
     "home-garden": {
         "code": "HOME",
-        "price_range": (14.99, 179.99),
+        "price": (9.0, 180.0),
+        "brands": ["Tonle Living", "Lotus Home", "Bamboo & Clay"],
         "nouns": [
-            "Cast Iron Skillet",
-            "Ceramic Planter Set",
-            "Memory Foam Pillow",
-            "Standing Desk Lamp",
-            "Bamboo Cutting Board",
-            "Weighted Blanket",
-            "Air Purifier",
-            "Garden Tool Set",
-            "Storage Ottoman",
-            "Wall Clock",
-            "Throw Blanket",
-            "Scented Candle Set",
-            "Kitchen Knife Set",
-            "Indoor Herb Garden Kit",
-            "Area Rug",
-        ],
-        "brands": [
-            "Hearthstone",
-            "Willow & Oak",
-            "Cedar Grove",
-            "Northlane",
-            "Amberly",
-            "Foxglove",
-            "Homestead",
-            "Rivermill",
-            "Clearwater",
-            "Thistle & Co",
-        ],
-        "adjectives": [
-            "Deluxe",
-            "Rustic",
-            "Modern",
-            "Compact",
-            "Farmhouse",
-            "Minimalist",
-            "Cozy",
-            "Sturdy",
-            "Classic",
-            "Artisan",
+            "Bamboo Table Lamp",
+            "Cotton Cushion Set",
+            "Ceramic Vase",
+            "Wooden Serving Tray",
+            "Indoor Plant Stand",
+            "Woven Storage Basket",
+            "Non-Stick Cookware Set",
+            "Minimal Wall Clock",
+            "Garden Watering Can",
+            "Soft Bed Linen Set",
         ],
     },
     "sports": {
         "code": "SPRT",
-        "price_range": (11.99, 219.99),
+        "price": (10.0, 160.0),
+        "brands": ["KhmerFit", "Mekong Active", "Peak Cambodia"],
         "nouns": [
-            "Resistance Bands Set",
+            "Training Shoes",
+            "Yoga Mat",
             "Adjustable Dumbbell",
-            "Trail Running Shoes",
-            "Camping Tent",
-            "Insulated Water Bottle",
+            "Running Shorts",
+            "Football Jersey",
+            "Resistance Band Set",
             "Cycling Helmet",
-            "Foam Roller",
-            "Hiking Backpack",
-            "Jump Rope",
-            "Yoga Block Set",
-            "Fishing Rod",
-            "Basketball",
-            "Tennis Racket",
-            "Sleeping Bag",
-            "Balance Board",
-        ],
-        "brands": [
-            "Summit",
-            "Ridgeline",
-            "Trailhead",
-            "Ironclad",
-            "Peak Performance",
-            "Outland",
-            "Stride",
-            "Basecamp",
-            "Endure",
-            "Momentum",
-        ],
-        "adjectives": [
-            "Pro",
-            "All-Terrain",
-            "Lightweight",
-            "Advanced",
-            "Elite",
-            "Trail",
-            "Performance",
-            "Endurance",
-            "Compact",
-            "All-Weather",
+            "Sports Water Bottle",
+            "Badminton Racket",
+            "Gym Training Gloves",
         ],
     },
     "beauty": {
         "code": "BEAU",
-        "price_range": (5.99, 44.99),
+        "price": (6.0, 78.0),
+        "brands": ["Lotus Glow", "Srey Beauty", "Mekong Botanics"],
         "nouns": [
-            "Vitamin C Serum",
-            "Hydrating Face Cream",
-            "Matte Lipstick",
-            "Clay Face Mask",
-            "Setting Powder",
-            "Body Lotion",
-            "Hair Repair Oil",
-            "Eyeshadow Palette",
-            "Sunscreen SPF50",
-            "Micellar Water",
-            "Retinol Night Cream",
-            "Lip Balm Trio",
-            "Exfoliating Scrub",
-            "Brow Gel",
-            "Facial Cleanser",
-        ],
-        "brands": [
-            "Lumine",
-            "Verde Botanicals",
-            "Petal & Stone",
-            "Glow Lab",
-            "Bloomwell",
-            "Sable Beauty",
-            "Aurelia",
-            "Marbleglow",
-            "Bare Bloom",
-            "Silkroot",
-        ],
-        "adjectives": [
-            "Radiant",
-            "Nourishing",
-            "Botanical",
-            "Everyday",
-            "Advanced",
-            "Gentle",
-            "Brightening",
-            "Restorative",
-            "Pure",
-            "Velvet",
+            "Hydrating Face Serum",
+            "Daily Sunscreen",
+            "Nourishing Hair Oil",
+            "Gentle Facial Cleanser",
+            "Matte Lip Color",
+            "Brightening Body Lotion",
+            "Repair Hair Mask",
+            "Refreshing Face Mist",
+            "Moisturizing Night Cream",
+            "Exfoliating Body Scrub",
         ],
     },
     "toys": {
         "code": "TOYS",
-        "price_range": (9.99, 119.99),
+        "price": (5.0, 85.0),
+        "brands": ["WonderKids", "Little Angkor", "Bright Minds"],
         "nouns": [
             "Building Block Set",
+            "Wooden Puzzle",
             "Remote Control Car",
-            "Plush Animal",
-            "1000-Piece Puzzle",
+            "Creative Art Kit",
+            "Science Experiment Kit",
+            "Soft Animal Plush",
+            "Learning Alphabet Board",
+            "Magnetic Tile Set",
             "Family Board Game",
-            "Art & Craft Kit",
-            "Play Kitchen Set",
-            "Action Figure",
-            "Toy Castle Playset",
-            "Wooden Train Set",
-            "STEM Robotics Kit",
-            "Card Game",
-            "Pop-Up Play Tent",
-            "Ride-On Toy",
-            "Musical Instrument Toy",
-        ],
-        "brands": [
-            "Playnest",
-            "Tinker Town",
-            "Wonderblock",
-            "Little Explorers",
-            "BrightBrick",
-            "Funcraft",
-            "Kidoo",
-            "Sprocket & Sprout",
-            "Toyworks",
-            "Buildify",
-        ],
-        "adjectives": [
-            "Deluxe",
-            "Classic",
-            "Mega",
-            "Junior",
-            "Interactive",
-            "Educational",
-            "Colorful",
-            "Adventure",
-            "Creative",
-            "Starter",
+            "Mini Kitchen Play Set",
         ],
     },
     "food-grocery": {
         "code": "FOOD",
-        "price_range": (3.99, 34.99),
+        "price": (2.5, 45.0),
+        "brands": ["FreshHarvest", "Mekong Pantry", "Khmer Kitchen"],
         "nouns": [
-            "Organic Coffee Beans",
-            "Extra Virgin Olive Oil",
-            "Raw Honey Jar",
-            "Herbal Tea Sampler",
-            "Dark Chocolate Bar Set",
-            "Trail Mix Pack",
-            "Cold-Pressed Juice Set",
-            "Protein Bar Box",
-            "Spice Blend Set",
-            "Granola Pack",
-            "Nut Butter Trio",
-            "Pasta Sauce Jar",
-            "Sparkling Water Pack",
-            "Dried Fruit Mix",
-            "Artisan Bread Mix",
-        ],
-        "brands": [
-            "Harvest & Co",
-            "Golden Field",
-            "Meadowbrook",
-            "Sunridge",
-            "Orchard Lane",
-            "Pure Pantry",
-            "Wildflour",
-            "Copper Kettle",
-            "Greenstalk",
-            "Hearth & Grain",
-        ],
-        "adjectives": [
-            "Organic",
-            "Artisan",
-            "Small-Batch",
-            "Farm-Fresh",
-            "Premium",
-            "Stone-Ground",
-            "Cold-Pressed",
-            "Handcrafted",
-            "Natural",
-            "Gourmet",
+            "Cambodian Jasmine Rice",
+            "Roasted Cashew Nuts",
+            "Dried Mango Snacks",
+            "Premium Kampot Pepper",
+            "Organic Palm Sugar",
+            "Traditional Coffee Beans",
+            "Herbal Lemongrass Tea",
+            "Natural Coconut Oil",
+            "Mixed Tropical Fruit Box",
+            "Spicy Rice Cracker Pack",
         ],
     },
 }
 
-DESCRIPTION_TEMPLATES: dict[str, list[str]] = {
-    "electronics": [
-        "The {brand} {adjective} {noun} combines dependable performance with everyday usability, making it easy to bring modern tech into your daily routine.",
-        "Built with care, the {brand} {adjective} {noun} is designed for people who want reliable performance without a steep learning curve.",
-    ],
-    "clothing": [
-        "The {brand} {adjective} {noun} is cut from quality materials and made to hold up wash after wash, wear after wear.",
-        "Part of the {brand} {adjective} line, this {noun_lower} balances comfort and style for everyday wear.",
-    ],
-    "home-garden": [
-        "The {brand} {adjective} {noun} brings a thoughtful mix of form and function to any room, built to be used every day.",
-        "Designed by {brand}, this {adjective_lower} {noun_lower} makes an easy upgrade for a more comfortable home.",
-    ],
-    "sports": [
-        "The {brand} {adjective} {noun} is built for consistent training, holding up to regular use without slowing you down.",
-        "Whether you're just starting out or training seriously, the {brand} {adjective} {noun} is built to keep up.",
-    ],
-    "beauty": [
-        "The {brand} {adjective} {noun} is formulated to fit easily into a daily routine, without unnecessary extras.",
-        "A {adjective_lower} favourite from {brand}, this {noun_lower} is made to work well for regular, everyday use.",
-    ],
-    "toys": [
-        "The {brand} {adjective} {noun} keeps kids engaged while quietly building focus, creativity, and hands-on skills.",
-        "Made by {brand}, this {adjective_lower} {noun_lower} is a fun pick for playtime at home or on the go.",
-    ],
-    "food-grocery": [
-        "The {brand} {adjective} {noun} is sourced with care and made for people who pay attention to what's on their table.",
-        "A pantry favourite, this {adjective_lower} {noun_lower} from {brand} is made in small batches for consistent quality.",
-    ],
-}
 
-# Books use a different shape (title/author/genre) so they get their own
-# word pools instead of being forced into CATEGORY_THEMES.
-BOOK_TITLE_NOUNS = [
-    "Garden",
-    "Storm",
-    "Kingdom",
-    "Journey",
-    "Shadow",
-    "Harbor",
-    "Legacy",
-    "Horizon",
-    "Whisper",
-    "Ember",
-    "Labyrinth",
-    "Orchard",
-    "Tide",
-    "Constellation",
-    "Archive",
-]
-BOOK_TITLE_ADJECTIVES = [
-    "Silent",
-    "Hidden",
-    "Last",
-    "Forgotten",
-    "Golden",
-    "Distant",
-    "Quiet",
-    "Broken",
-    "Endless",
-    "Secret",
-]
-BOOK_GENRES = [
-    "Literary Fiction",
-    "Mystery & Thriller",
-    "Science Fiction",
-    "Fantasy",
-    "Historical Fiction",
-    "Self-Help",
-    "Business",
-    "Biography",
-]
-BOOK_PRICE_RANGE = (9.99, 27.99)
-BOOK_SKU_CODE = "BOOK"
-
-# Safety net: if seed_categories.CATEGORIES ever changes, this fails loudly
-# at import time instead of KeyError-ing deep inside a loop later.
-_ALL_CATEGORY_SLUGS = {c["slug"] for c in CATEGORIES}
-_THEMED_SLUGS = set(CATEGORY_THEMES.keys()) | {"books"}
-assert _THEMED_SLUGS == _ALL_CATEGORY_SLUGS, (
-    "seed_products_data.py's product themes are out of sync with "
-    "seed_categories.CATEGORIES — every category needs either a "
-    "CATEGORY_THEMES entry or (for 'books') the dedicated book generator."
-)
+@dataclass(frozen=True)
+class VariantSeed:
+    name: str
+    sku: str
+    attributes: dict[str, str]
+    price_modifier: Decimal
+    quantity: int
+    warehouse_location: str
 
 
-def _fill_template(template: str, *, brand: str, adjective: str, noun: str) -> str:
-    return template.format(
-        brand=brand,
-        adjective=adjective,
-        noun=noun,
-        noun_lower=noun.lower(),
-        adjective_lower=adjective.lower(),
+@dataclass(frozen=True)
+class ProductSeed:
+    vendor: SeededVendor
+    category: Category
+    index: int
+    name: str
+    slug: str
+    sku: str
+    description: str
+    short_description: str
+    base_price: Decimal
+    sale_price: Decimal | None
+    weight_kg: Decimal
+    attributes: dict
+    is_featured: bool
+    view_count: int
+    image_query: str
+    variants: tuple[VariantSeed, ...]
+
+
+def _code(value: str) -> str:
+    return re.sub(r"[^A-Z0-9]", "", value.upper())[:5] or "OPT"
+
+
+def _variant_axes(
+    category_slug: str, noun: str, key: str
+) -> list[tuple[str, list[str]]]:
+    rng = seeded_rng(f"variant-axes:{key}")
+    colors = rng.sample(
+        ["Black", "White", "Red", "Blue", "Green", "Beige", "Gray", "Pink"],
+        3,
     )
-
-
-def _brand_code(text: str) -> str:
-    """First few alphanumeric characters of a brand/author, for SKUs."""
-    cleaned = re.sub(r"[^A-Za-z0-9]", "", text).upper()
-    return cleaned[:4] or "GEN"
-
-
-def _build_attributes(
-    category_slug: str, *, brand: str, adjective: str
-) -> dict[str, str]:
-    if category_slug == "electronics":
-        return {
-            "Brand": brand,
-            "Series": adjective,
-            "Connectivity": random.choice(
-                ["Bluetooth 5.3", "Wi-Fi 6", "USB-C", "Bluetooth 5.2"]
-            ),
-            "Warranty": "1 Year Limited",
-        }
     if category_slug == "clothing":
-        return {
-            "Brand": brand,
-            "Fit": adjective,
-            "Material": random.choice(
-                [
-                    "100% Cotton",
-                    "Cotton Blend",
-                    "Wool Blend",
-                    "Linen",
-                    "Polyester Blend",
-                ]
-            ),
-            "Care": random.choice(
-                ["Machine wash cold", "Hand wash only", "Dry clean recommended"]
-            ),
-        }
+        return [("Color", colors), ("Size", ["S", "M", "L", "XL"])]
+    if category_slug == "electronics":
+        if any(word in noun for word in ("SSD", "Power Bank", "Router")):
+            return [("Color", colors[:2]), ("Capacity", ["128GB", "256GB", "512GB"])]
+        return [("Color", colors), ("Model", ["Standard", "Pro"])]
+    if category_slug == "books":
+        return [
+            ("Format", ["Paperback", "Hardcover"]),
+            ("Language", ["English", "Khmer"]),
+        ]
     if category_slug == "home-garden":
-        return {
-            "Brand": brand,
-            "Style": adjective,
-            "Material": random.choice(
-                ["Solid Wood", "Ceramic", "Stainless Steel", "Bamboo", "Cotton Blend"]
-            ),
-            "Care": random.choice(
-                ["Wipe clean", "Machine washable cover", "Hand wash"]
-            ),
-        }
+        return [("Color", colors[:2]), ("Size", ["Small", "Medium", "Large"])]
     if category_slug == "sports":
-        return {
-            "Brand": brand,
-            "Level": adjective,
-            "Material": random.choice(
-                ["Aluminum", "Nylon", "Neoprene", "Rubber", "Polyester"]
-            ),
-            "Best For": random.choice(
-                ["Indoor use", "Outdoor use", "All-terrain", "Home gym"]
-            ),
-        }
+        return [("Color", colors[:2]), ("Size", ["S", "M", "L"])]
     if category_slug == "beauty":
-        return {
-            "Brand": brand,
-            "Trait": adjective,
-            "Skin/Hair Type": random.choice(
-                ["All Types", "Dry", "Oily", "Combination", "Sensitive"]
-            ),
-            "Size": random.choice(["30ml", "50ml", "100ml", "15g"]),
-        }
+        option_name = "Shade" if "Lip" in noun else "Scent"
+        values = (
+            ["Natural", "Rose", "Citrus"]
+            if option_name == "Scent"
+            else ["Nude", "Rose", "Berry"]
+        )
+        return [(option_name, values), ("Size", ["30ml", "60ml"])]
     if category_slug == "toys":
-        return {
-            "Brand": brand,
-            "Style": adjective,
-            "Age Range": random.choice(["3+", "5+", "6+", "8+", "Ages 3-8"]),
-            "Batteries Required": random.choice(["No", "Yes (2 x AA, included)"]),
+        return [("Color", colors[:3]), ("Edition", ["Standard", "Deluxe"])]
+    return [
+        ("Flavor", ["Original", "Sweet", "Spicy"]),
+        ("Pack Size", ["Single", "Family Pack"]),
+    ]
+
+
+def _modifier_for(attributes: dict[str, str]) -> Decimal:
+    modifiers = {
+        "M": Decimal("1.50"),
+        "L": Decimal("3.00"),
+        "XL": Decimal("4.50"),
+        "Medium": Decimal("4.00"),
+        "Large": Decimal("8.00"),
+        "Pro": Decimal("18.00"),
+        "128GB": Decimal("0.00"),
+        "256GB": Decimal("22.00"),
+        "512GB": Decimal("48.00"),
+        "Hardcover": Decimal("5.00"),
+        "Khmer": Decimal("1.00"),
+        "60ml": Decimal("6.00"),
+        "Deluxe": Decimal("9.00"),
+        "Family Pack": Decimal("5.50"),
+    }
+    return round_money(
+        sum(
+            (modifiers.get(value, Decimal("0.00")) for value in attributes.values()),
+            Decimal("0.00"),
+        )
+    )
+
+
+def _build_variants(
+    product_sku: str, category_slug: str, noun: str, key: str
+) -> tuple[VariantSeed, ...]:
+    axes = _variant_axes(category_slug, noun, key)
+    rng = seeded_rng(f"variants:{key}")
+    variants: list[VariantSeed] = []
+    for number, values in enumerate(
+        itertools.product(*(values for _, values in axes)), start=1
+    ):
+        attributes = {
+            axis_name: value for (axis_name, _), value in zip(axes, values, strict=True)
         }
-    if category_slug == "food-grocery":
-        return {
-            "Brand": brand,
-            "Style": adjective,
-            "Diet": random.choice(
-                ["Organic", "Non-GMO", "Vegan", "Gluten-Free", "Standard"]
-            ),
-            "Net Weight": random.choice(["250g", "500g", "1kg", "12oz", "6-pack"]),
-        }
-    return {
+        name = " / ".join(values)
+        sku_suffix = "-".join(_code(value) for value in values)
+        variants.append(
+            VariantSeed(
+                name=name,
+                sku=f"{product_sku}-{sku_suffix}",
+                attributes=attributes,
+                price_modifier=_modifier_for(attributes),
+                quantity=rng.randint(16, 95),
+                warehouse_location=f"{category_slug[:2].upper()}-{(number - 1) // 10 + 1:02d}-{number:02d}",
+            )
+        )
+    return tuple(variants)
+
+
+def _product_attributes(
+    category_slug: str, brand: str, axes: list[tuple[str, list[str]]], rng
+) -> dict:
+    shared: dict[str, object] = {
         "Brand": brand,
-        "Style": adjective,
-    }  # pragma: no cover — guarded by the assert above
-
-
-def _generate_themed_product(
-    category_slug: str,
-    used_nouns: dict[str, set[str]],
-    existing_skus: set[str],
-    existing_slugs: set[str],
-) -> dict:
-    """Build one product dict for a non-book category."""
-    theme = CATEGORY_THEMES[category_slug]
-
-    available_nouns = [n for n in theme["nouns"] if n not in used_nouns[category_slug]]
-    if not available_nouns:
-        # Every base product type for this category has already been used in
-        # this run (or across enough previous runs). Fall back to the full
-        # noun list — a fresh brand + adjective pairing still keeps the
-        # name/slug/SKU unique below, just with a repeated base item type.
-        available_nouns = theme["nouns"]
-
-    noun = random.choice(available_nouns)
-    used_nouns[category_slug].add(noun)
-    brand = random.choice(theme["brands"])
-    adjective = random.choice(theme["adjectives"])
-
-    name = f"{brand} {adjective} {noun}"
-    template = random.choice(DESCRIPTION_TEMPLATES[category_slug])
-    description = _fill_template(template, brand=brand, adjective=adjective, noun=noun)
-    short_description = f"{adjective} {noun} from {brand}."
-
-    slug = unique_slug(slugify(name), existing_slugs)
-    sku = unique_sku(
-        f"{theme['code']}-{_brand_code(brand)}-{random.randint(1000, 9999)}",
-        existing_skus,
-    )
-    base_price = random_price(*theme["price_range"])
-
-    return {
-        "name": name,
-        "slug": slug,
-        "sku": sku,
-        "base_price": base_price,
-        "sale_price": maybe_sale_price(base_price),
-        "short_description": short_description,
-        "description": description,
-        "attributes": _build_attributes(
-            category_slug, brand=brand, adjective=adjective
-        ),
+        "Origin": "PhsarKhmer Demo Catalog",
+        "Warranty": "7-day marketplace return support",
+        "Variant Options": {name: values for name, values in axes},
     }
+    if category_slug == "electronics":
+        shared.update(
+            {
+                "Connectivity": rng.choice(["Bluetooth 5.3", "USB-C", "Wi-Fi 6"]),
+                "Warranty": "1 Year",
+            }
+        )
+    elif category_slug == "clothing":
+        shared.update(
+            {
+                "Material": rng.choice(["100% Cotton", "Cotton Blend", "Linen Blend"]),
+                "Care": "Machine wash cold",
+            }
+        )
+    elif category_slug == "books":
+        shared.update(
+            {
+                "Genre": rng.choice(
+                    ["Business", "Technology", "Fiction", "Personal Development"]
+                ),
+                "Pages": rng.randint(180, 480),
+            }
+        )
+    elif category_slug == "home-garden":
+        shared.update(
+            {
+                "Material": rng.choice(["Bamboo", "Ceramic", "Cotton", "Solid Wood"]),
+                "Care": "Wipe clean",
+            }
+        )
+    elif category_slug == "sports":
+        shared.update(
+            {
+                "Best For": rng.choice(["Training", "Outdoor", "Home Gym"]),
+                "Material": rng.choice(["Polyester", "Rubber", "Aluminum"]),
+            }
+        )
+    elif category_slug == "beauty":
+        shared.update(
+            {
+                "Suitable For": rng.choice(
+                    ["All Skin Types", "Dry Skin", "Sensitive Skin"]
+                ),
+                "Cruelty Free": True,
+            }
+        )
+    elif category_slug == "toys":
+        shared.update(
+            {"Age Range": rng.choice(["3+", "5+", "8+"]), "Safety Tested": True}
+        )
+    else:
+        shared.update({"Storage": "Store in a cool, dry place", "Country": "Cambodia"})
+    return shared
 
 
-def _generate_book_product(
-    used_nouns: dict[str, set[str]],
-    existing_skus: set[str],
-    existing_slugs: set[str],
-) -> dict:
-    """Books get their own generator: title/author/genre, not brand/noun."""
-    available_nouns = [n for n in BOOK_TITLE_NOUNS if n not in used_nouns["books"]]
-    if not available_nouns:
-        available_nouns = BOOK_TITLE_NOUNS
+def _build_product_seeds(
+    vendors: list[SeededVendor],
+    category_map: dict[str, Category],
+    products_per_vendor: int,
+) -> list[ProductSeed]:
+    seeds: list[ProductSeed] = []
+    category_offsets: dict[str, int] = {}
+    for vendor_position, vendor in enumerate(vendors, start=1):
+        theme = CATEGORY_THEMES[vendor.specialty_slug]
+        category = category_map[vendor.specialty_slug]
+        offset = category_offsets.get(vendor.specialty_slug, 0)
+        category_offsets[vendor.specialty_slug] = offset + products_per_vendor
 
-    noun = random.choice(available_nouns)
-    used_nouns["books"].add(noun)
-    adjective = random.choice(BOOK_TITLE_ADJECTIVES)
-    genre = random.choice(BOOK_GENRES)
-    author = random_person_name()
-
-    title = f"The {adjective} {noun}"
-    short_description = f"A {genre} book by {author}."
-    description = (
-        f'"{title}" is a {genre.lower()} book by {author} that readers keep '
-        f"recommending to friends — a {adjective.lower()} read you won't "
-        f"want to put down."
-    )
-
-    slug = unique_slug(slugify(title), existing_slugs)
-    sku = unique_sku(
-        f"{BOOK_SKU_CODE}-{_brand_code(author)}-{random.randint(1000, 9999)}",
-        existing_skus,
-    )
-    base_price = random_price(*BOOK_PRICE_RANGE)
-
-    return {
-        "name": title,
-        "slug": slug,
-        "sku": sku,
-        "base_price": base_price,
-        "sale_price": maybe_sale_price(base_price, chance=0.2),
-        "short_description": short_description,
-        "description": description,
-        "attributes": {
-            "Author": author,
-            "Genre": genre,
-            "Pages": str(random.randint(180, 460)),
-            "Format": random.choice(["Paperback", "Hardcover", "Paperback"]),
-        },
-    }
+        for local_index in range(products_per_vendor):
+            noun_index = (offset + local_index) % len(theme["nouns"])
+            noun = theme["nouns"][noun_index]
+            rng = seeded_rng(f"product:{vendor.user.username}:{local_index}")
+            brand = theme["brands"][rng.randrange(len(theme["brands"]))]
+            name = noun if vendor.specialty_slug == "books" else f"{brand} {noun}"
+            sku = f"PK-{vendor_position:02d}-{theme['code']}-{local_index + 1:02d}"
+            slug = slugify(f"{vendor.user.username}-{name}")
+            base_price = random_price(rng, *theme["price"])
+            axes = _variant_axes(
+                vendor.specialty_slug, noun, f"{vendor.user.username}:{local_index}"
+            )
+            variants = _build_variants(
+                sku,
+                vendor.specialty_slug,
+                noun,
+                f"{vendor.user.username}:{local_index}",
+            )
+            attributes = _product_attributes(vendor.specialty_slug, brand, axes, rng)
+            short = (
+                f"{name} with selectable {', '.join(axis[0] for axis in axes)} options."
+            )
+            description = (
+                f"{name} is part of {vendor.user.full_name}'s curated {category.name} collection. "
+                f"Choose the exact {', '.join(axis[0].lower() for axis in axes)} combination before adding it to your cart. "
+                "Every option has its own SKU, price adjustment and inventory quantity, demonstrating PhsarKhmer's complete product-variant workflow."
+            )
+            seeds.append(
+                ProductSeed(
+                    vendor=vendor,
+                    category=category,
+                    index=local_index + 1,
+                    name=name,
+                    slug=slug,
+                    sku=sku,
+                    description=description,
+                    short_description=short,
+                    base_price=base_price,
+                    sale_price=maybe_sale_price(rng, base_price),
+                    weight_kg=round_money(Decimal(str(rng.uniform(0.15, 4.8)))),
+                    attributes=attributes,
+                    is_featured=(local_index in {0, 4}) or rng.random() < 0.12,
+                    view_count=rng.randint(40, 2400),
+                    image_query=f"{noun} product photography",
+                    variants=variants,
+                )
+            )
+    return seeds
 
 
 async def _load_category_map(session: AsyncSession) -> dict[str, Category]:
     result = await session.execute(select(Category))
-    category_map = {cat.slug: cat for cat in result.scalars().all()}
-    if not category_map:
+    categories = {category.slug: category for category in result.scalars().all()}
+    missing = set(CATEGORY_THEMES) - set(categories)
+    if missing:
         raise RuntimeError(
-            "No categories found. Run seed_categories.py (or seed_all.py) first."
+            f"Missing categories: {', '.join(sorted(missing))}. Run seed_categories.py first."
         )
-    return category_map
+    return categories
 
 
 async def seed_products(
     session: AsyncSession,
     vendors: list[SeededVendor],
     category_map: dict[str, Category] | None = None,
-    products_per_vendor: int = 10,
+    products_per_vendor: int = PRODUCTS_PER_VENDOR,
 ) -> list[Product]:
-    """
-    Create `products_per_vendor` new products for each vendor in `vendors`.
-
-    `category_map` (slug -> Category) is normally handed down from
-    seed_categories() within the same seed_all.py run. When this script runs
-    standalone, it's fetched fresh from the database instead.
-    """
-    step(
-        f"📦 Creating {products_per_vendor} products for each of {len(vendors)} vendors…"
-    )
-
+    if products_per_vendor != PRODUCTS_PER_VENDOR:
+        raise ValueError(
+            f"The curated demo catalog defines {PRODUCTS_PER_VENDOR} products per vendor."
+        )
     if category_map is None:
         category_map = await _load_category_map(session)
 
-    existing_skus = await get_existing_product_skus(session)
-    existing_slugs = await get_existing_product_slugs(session)
-    used_nouns: dict[str, set[str]] = defaultdict(set)
+    step(
+        f"📦 Upserting {products_per_vendor} variant-rich products for each of {len(vendors)} stores…"
+    )
+    seeds = _build_product_seeds(vendors, category_map, products_per_vendor)
 
-    created: list[Product] = []
-    for seeded_vendor in vendors:
-        category = category_map[seeded_vendor.specialty_slug]
-        image_url = CATEGORY_IMAGES.get(seeded_vendor.specialty_slug, "")
+    image_urls = await ensure_assets(
+        [
+            AssetRequest(
+                kind="product",
+                key=seed.slug,
+                title=seed.name,
+                subtitle=seed.vendor.user.full_name,
+                query=seed.image_query,
+                category_slug=seed.vendor.specialty_slug,
+            )
+            for seed in seeds
+        ]
+    )
 
-        for _ in range(products_per_vendor):
-            if seeded_vendor.specialty_slug == "books":
-                pdata = _generate_book_product(
-                    used_nouns, existing_skus, existing_slugs
-                )
-            else:
-                pdata = _generate_themed_product(
-                    seeded_vendor.specialty_slug,
-                    used_nouns,
-                    existing_skus,
-                    existing_slugs,
-                )
+    result = await session.execute(
+        select(Product)
+        .where(Product.sku.in_([seed.sku for seed in seeds]))
+        .options(
+            selectinload(Product.images),
+            selectinload(Product.variants).selectinload(ProductVariant.inventory),
+        )
+    )
+    existing_products = {
+        product.sku: product for product in result.scalars().unique().all()
+    }
 
+    products: list[Product] = []
+    created_products = 0
+    created_variants = 0
+    for seed in seeds:
+        product = existing_products.get(seed.sku)
+        if product is None:
             product = Product(
-                vendor_id=seeded_vendor.user.id,
-                category_id=category.id,
-                name=pdata["name"],
-                slug=pdata["slug"],
-                sku=pdata["sku"],
-                base_price=pdata["base_price"],
-                sale_price=pdata["sale_price"],
-                short_description=pdata["short_description"],
-                description=pdata["description"],
-                is_active=True,
-                is_featured=random.random() < 0.15,
-                attributes=pdata["attributes"],
-                average_rating=random_rating(),
-                review_count=random.randint(0, 480),
+                sku=seed.sku,
+                vendor_id=seed.vendor.user.id,
+                category_id=seed.category.id,
+                name=seed.name,
+                slug=seed.slug,
+                base_price=seed.base_price,
             )
             session.add(product)
+            existing_products[seed.sku] = product
+            created_products += 1
+
+        product.vendor_id = seed.vendor.user.id
+        product.category_id = seed.category.id
+        product.name = seed.name
+        product.slug = seed.slug
+        product.description = seed.description
+        product.short_description = seed.short_description
+        product.base_price = seed.base_price
+        product.sale_price = seed.sale_price
+        product.weight_kg = seed.weight_kg
+        product.is_active = True
+        product.is_featured = seed.is_featured
+        product.meta_title = f"{seed.name} | {seed.vendor.user.full_name}"
+        product.meta_description = seed.short_description
+        product.attributes = seed.attributes
+        product.view_count = seed.view_count
+        product.average_rating = Decimal("0.00")
+        product.review_count = 0
+        await session.flush()
+
+        # Product images are not referenced by carts/orders, so replacing them is safe.
+        for image in list(product.images):
+            await session.delete(image)
+        product.images.clear()
+        product.images.append(
+            ProductImage(
+                url=image_urls[seed.slug],
+                alt_text=f"{seed.name} sold by {seed.vendor.user.full_name}",
+                is_primary=True,
+                sort_order=0,
+            )
+        )
+
+        variants_by_sku = {variant.sku: variant for variant in product.variants}
+        desired_skus = {variant_seed.sku for variant_seed in seed.variants}
+        for stale_variant in product.variants:
+            if stale_variant.sku not in desired_skus:
+                stale_variant.is_active = False
+
+        for variant_seed in seed.variants:
+            variant = variants_by_sku.get(variant_seed.sku)
+            if variant is None:
+                variant = ProductVariant(
+                    product=product, sku=variant_seed.sku, name=variant_seed.name
+                )
+                session.add(variant)
+                created_variants += 1
+            variant.name = variant_seed.name
+            variant.price_modifier = variant_seed.price_modifier
+            variant.attributes = variant_seed.attributes
+            variant.is_active = True
             await session.flush()
 
-            session.add(
-                ProductImage(
-                    product_id=product.id,
-                    url=image_url,
-                    alt_text=pdata["name"],
-                    is_primary=True,
-                    sort_order=0,
+            inventory = variant.inventory
+            is_new_inventory = inventory is None
+            if inventory is None:
+                inventory = Inventory(variant=variant)
+                session.add(inventory)
+            if is_new_inventory:
+                inventory.quantity_on_hand = variant_seed.quantity
+                inventory.quantity_reserved = 0
+            else:
+                inventory.quantity_on_hand = max(
+                    variant_seed.quantity,
+                    inventory.quantity_reserved,
                 )
-            )
-            variant = ProductVariant(
-                product_id=product.id,
-                name="Default",
-                sku=unique_sku(f"{product.sku}-DEFAULT", existing_skus),
-                price_modifier=0,
-                attributes={"option": "Default"},
-                is_active=True,
-            )
-            session.add(variant)
+            inventory.reorder_point = max(5, variant_seed.quantity // 5)
+            inventory.reorder_quantity = max(12, variant_seed.quantity // 2)
+            inventory.warehouse_location = variant_seed.warehouse_location
             await session.flush()
 
-            opening_quantity = random.randint(10, 300)
-            inventory = Inventory(
-                variant_id=variant.id,
-                quantity_on_hand=opening_quantity,
-                quantity_reserved=0,
-                reorder_point=10,
-                reorder_quantity=50,
-            )
-            session.add(inventory)
-            await session.flush()
-            session.add(
-                InventoryTransaction(
-                    inventory_id=inventory.id,
-                    quantity=opening_quantity,
-                    transaction_type=InventoryTransactionType.INITIAL_STOCK,
-                    reference=f"SEED-{product.sku}",
-                    notes="Initial stock created by the development seed script",
+            if is_new_inventory:
+                session.add(
+                    InventoryTransaction(
+                        inventory_id=inventory.id,
+                        quantity=variant_seed.quantity,
+                        transaction_type=InventoryTransactionType.INITIAL_STOCK,
+                        reference=f"SEED-{variant_seed.sku}",
+                        notes="Initial stock created by the deterministic PhsarKhmer demo seed.",
+                        performed_by=seed.vendor.user.id,
+                    )
                 )
-            )
-            created.append(product)
+
+        products.append(product)
 
     await session.flush()
-    success(f"{len(created)} products created.")
-    return created
+    success(
+        f"Catalog ready ({created_products} products and {created_variants} variants created; "
+        f"{len(products)} products total in this demo set)."
+    )
+    return products
 
 
 async def _run_standalone() -> None:
-    """
-    Standalone mode: top up EVERY existing vendor with `products_per_vendor`
-    more products, assigning fresh random specialties for the run.
+    from app.models.auth.user import User
+    from app.models.enums.user import UserRole
+    from seed_vendors_data import VENDOR_SPECS
 
-    (The orchestrated seed_all.py flow instead targets only the 10 vendors
-    it just created — see seed_all.py — which is what keeps a full run at
-    exactly 100 new products rather than growing every vendor's catalog
-    every time.)
-    """
     engine, factory = build_engine_and_factory()
     async with factory() as session:
-        result = await session.execute(select(User).where(User.role == UserRole.VENDOR))
-        vendor_users = list(result.scalars().all())
-        if not vendor_users:
-            print("No vendors found. Run seed_vendors_data.py (or seed_all.py) first.")
-            await engine.dispose()
-            return
-
-        category_slugs = list(CATEGORY_THEMES.keys()) + ["books"]
-        random.shuffle(category_slugs)
+        result = await session.execute(
+            select(User).where(
+                User.role == UserRole.VENDOR,
+                User.username.in_([spec["username"] for spec in VENDOR_SPECS]),
+            )
+        )
+        by_username = {user.username: user for user in result.scalars().all()}
         vendors = [
-            SeededVendor(user=u, specialty_slug=category_slugs[i % len(category_slugs)])
-            for i, u in enumerate(vendor_users)
+            SeededVendor(
+                user=by_username[spec["username"]],
+                specialty_slug=spec["specialty_slug"],
+            )
+            for spec in VENDOR_SPECS
+            if spec["username"] in by_username
         ]
-
-        await seed_products(session, vendors=vendors)
+        if len(vendors) != len(VENDOR_SPECS):
+            raise RuntimeError(
+                "Demo vendors are missing. Run seed_vendors_data.py first."
+            )
+        await seed_products(session, vendors)
         await session.commit()
     await engine.dispose()
 

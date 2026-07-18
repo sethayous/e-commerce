@@ -1,93 +1,139 @@
 #!/usr/bin/env python3
-"""
-Runs every seed script in order:
+"""Create a complete deterministic PhsarKhmer demonstration dataset.
 
-    1. seed_admin      — 1 admin account           (idempotent — skipped if it exists)
-    2. seed_categories — 8 fixed categories         (idempotent — skipped if they exist)
-    3. seed_vendors    — 10 NEW vendor accounts     (additive  — always adds 10 more)
-    4. seed_customers  — 10 NEW customer accounts   (additive  — always adds 10 more)
-    5. seed_products   — 10 NEW products per new vendor = 100 products (additive)
-    6. seed_coupons    — 3 fixed coupons            (idempotent — skipped if they exist)
+The script is idempotent: rerunning it updates the same admin, ten vendors,
+ten customers, categories, coupons, products, variants, inventory, reviews,
+wishlists and ML behavior events instead of adding duplicate batches.
 
-Safe to run again and again: the admin, categories, and coupons are never
-duplicated, while vendors/customers/products always grow by exactly
-10 / 10 / 100 more, picking up numbering wherever the previous run left off.
+Recommended clean demonstration setup::
 
-Run AFTER running Alembic migrations:
+    docker compose exec api python scripts/seed_all.py --reset
+
+Normal safe refresh without deleting existing application data::
 
     docker compose exec api python scripts/seed_all.py
 
-Or directly:
-
-    python scripts/seed_all.py
-
-WARNING: Never run this against a production database — it creates
-         accounts with simple, well-known passwords (see each seed_*.py
-         file for the exact values). It never deletes anything, so it's
-         safe to run repeatedly in development.
+Set ``SEED_DOWNLOAD_IMAGES=false`` to skip remote photo attempts and generate
+local SVG catalog artwork immediately. Any failed photo download also falls
+back automatically, so seeding never depends on the image service.
 """
 
 from __future__ import annotations
 
-# --- Make the repo root importable (so `app.*` imports below resolve) -----
+import argparse
+import asyncio
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import asyncio
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from seed_admin import ADMIN_USER, seed_admin
 from seed_categories import seed_categories
 from seed_coupons import seed_coupons
 from seed_customers_data import CUSTOMER_PASSWORD, seed_customers
-from seed_products_data import seed_products
-from seed_vendors_data import VENDOR_PASSWORD, seed_vendors
-from utils import build_engine_and_factory
+from seed_demo_activity import seed_demo_activity
+from seed_products_data import PRODUCTS_PER_VENDOR, seed_products
+from seed_vendors_data import VENDOR_PASSWORD, VENDOR_SPECS, seed_vendors
+from utils import build_engine_and_factory, step, success
 
-VENDORS_PER_RUN = 10
+VENDORS_PER_RUN = len(VENDOR_SPECS)
 CUSTOMERS_PER_RUN = 10
-PRODUCTS_PER_VENDOR = 10
 
 
-async def seed_all() -> None:
-    print("🌱 Starting database seed…")
+async def reset_demo_database(session: AsyncSession) -> None:
+    """Remove application data while preserving Alembic's revision table."""
+
+    step("🧹 Resetting all development data (alembic_version is preserved)…")
+    await session.execute(
+        text(
+            """
+            DO $$
+            DECLARE table_record RECORD;
+            BEGIN
+                FOR table_record IN
+                    SELECT tablename
+                    FROM pg_tables
+                    WHERE schemaname = 'public'
+                      AND tablename <> 'alembic_version'
+                LOOP
+                    EXECUTE format(
+                        'TRUNCATE TABLE public.%I RESTART IDENTITY CASCADE',
+                        table_record.tablename
+                    );
+                END LOOP;
+            END $$;
+            """
+        )
+    )
+    success("Development data reset complete.")
+
+
+async def seed_all(*, reset: bool = False) -> None:
+    print("🌱 Starting deterministic PhsarKhmer demonstration seed…")
 
     engine, factory = build_engine_and_factory()
-    async with factory() as session:
-        await seed_admin(session)
-        category_map = await seed_categories(session)
-        vendors = await seed_vendors(session, count=VENDORS_PER_RUN)
-        customers = await seed_customers(session, count=CUSTOMERS_PER_RUN)
-        products = await seed_products(
-            session,
-            vendors=vendors,
-            category_map=category_map,
-            products_per_vendor=PRODUCTS_PER_VENDOR,
-        )
-        await seed_coupons(session)
+    try:
+        async with factory() as session:
+            if reset:
+                await reset_demo_database(session)
 
-        # One commit for the whole run: if anything above fails, nothing
-        # from this run is persisted (no half-created batch of vendors with
-        # no products, etc).
-        await session.commit()
+            admin = await seed_admin(session)
+            category_map = await seed_categories(session)
+            vendors = await seed_vendors(session, count=VENDORS_PER_RUN)
+            customers = await seed_customers(session, count=CUSTOMERS_PER_RUN)
+            products = await seed_products(
+                session,
+                vendors=vendors,
+                category_map=category_map,
+                products_per_vendor=PRODUCTS_PER_VENDOR,
+            )
+            await seed_coupons(session, created_by=admin)
+            await seed_demo_activity(
+                session,
+                customers=customers,
+                products=products,
+            )
 
-    await engine.dispose()
+            await session.commit()
+    except Exception:
+        # The context manager rolls back automatically, but the explicit
+        # message makes seed failures easier to spot in Docker logs.
+        print("❌ Seed failed. The current transaction was rolled back.")
+        raise
+    finally:
+        await engine.dispose()
 
-    print("\n✅ Seed complete!")
-    print(f"\n  Admin:     {ADMIN_USER['email']} / {ADMIN_USER['password']}")
+    print("\n✅ PhsarKhmer demonstration seed complete!")
+    print(f"  Admin:     {ADMIN_USER['email']} / {ADMIN_USER['password']}")
     print(
-        f"  Vendors:   {vendors[0].user.email} … {vendors[-1].user.email}  (password: {VENDOR_PASSWORD})"
+        f"  Vendors:   vendor001@example.com … vendor010@example.com / {VENDOR_PASSWORD}"
     )
     print(
-        f"  Customers: {customers[0].email} … {customers[-1].email}  (password: {CUSTOMER_PASSWORD})"
+        f"  Customers: customer001@example.com … customer010@example.com / {CUSTOMER_PASSWORD}"
     )
-    print(f"  Products:  {len(products)} created this run")
     print(
-        "\n  Run this script again anytime for another 10 vendors, 10 customers, and 100 products."
+        f"  Catalog:   {len(vendors) * PRODUCTS_PER_VENDOR} products with real variant combinations"
     )
-    print("  API docs: http://localhost:8000/docs")
+    print("  Store QR:  intentionally empty; upload KHQR from each vendor Store tab")
+    print(
+        "  Cards:     intentionally empty; saved cards must be created through Stripe SetupIntents"
+    )
+    print("  API docs:  http://localhost:8000/docs")
+
+
+def _parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--reset",
+        action="store_true",
+        help="Delete all application data before seeding. Development only.",
+    )
+    return parser.parse_args()
 
 
 if __name__ == "__main__":
-    asyncio.run(seed_all())
+    arguments = _parse_args()
+    asyncio.run(seed_all(reset=arguments.reset))

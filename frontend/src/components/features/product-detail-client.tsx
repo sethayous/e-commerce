@@ -38,6 +38,51 @@ export function ProductDetailClient({ product }: Props) {
   const [quantity, setQuantity] = useState(1);
   const [isAdding, setIsAdding] = useState(false);
 
+  const variantOptionGroups = useMemo(() => {
+    const groups = new Map<string, string[]>();
+    for (const variant of activeVariants) {
+      for (const [attribute, rawValue] of Object.entries(variant.attributes ?? {})) {
+        if (attribute.toLowerCase() === "option") continue;
+        const value = String(rawValue);
+        const values = groups.get(attribute) ?? [];
+        if (!values.includes(value)) values.push(value);
+        groups.set(attribute, values);
+      }
+    }
+    return Array.from(groups, ([name, values]) => ({ name, values }));
+  }, [activeVariants]);
+
+  function variantAvailable(variant: ProductVariant): number {
+    return Math.max(
+      0,
+      (variant.inventory?.quantity_on_hand ?? 0) -
+        (variant.inventory?.quantity_reserved ?? 0),
+    );
+  }
+
+  function selectVariantOption(attribute: string, value: string) {
+    const desired = {
+      ...(selectedVariant?.attributes ?? {}),
+      [attribute]: value,
+    };
+    const exactMatch = activeVariants.find((variant) =>
+      variantOptionGroups.every(
+        (group) => String(variant.attributes?.[group.name] ?? "") ===
+          String(desired[group.name] ?? ""),
+      ),
+    );
+    const availableFallback = activeVariants.find(
+      (variant) =>
+        String(variant.attributes?.[attribute] ?? "") === value &&
+        variantAvailable(variant) > 0,
+    );
+    const fallback = activeVariants.find(
+      (variant) => String(variant.attributes?.[attribute] ?? "") === value,
+    );
+    setSelectedVariant(exactMatch ?? availableFallback ?? fallback ?? null);
+    setQuantity(1);
+  }
+
   const isAuthenticated = useIsAuthenticated();
   const user = useUser();
   const addItem = useCartStore((s) => s.addItem);
@@ -260,34 +305,99 @@ export function ProductDetailClient({ product }: Props) {
 
         {/* Variants */}
         {activeVariants.length > 0 && (
-          <div>
-            <p className="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
-              Options
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {activeVariants.map((variant) => { 
-                  const available = Math.max(
-                    0,
-                    (variant.inventory?.quantity_on_hand ?? 0) -
-                      (variant.inventory?.quantity_reserved ?? 0),
-                  );
-                  return (
-                  <button
-                    key={variant.id}
-                    onClick={() => setSelectedVariant(variant)}
-                    className={`px-4 py-2 rounded-lg border text-sm font-medium transition-all ${
-                      selectedVariant?.id === variant.id
-                        ? "border-brand-500 bg-brand-50 dark:bg-brand-950 text-brand-700 dark:text-brand-300"
-                        : "border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:border-gray-300"
-                    } ${available === 0 ? "opacity-40 cursor-not-allowed" : ""}`}
-                    disabled={available === 0}
+          <div className="space-y-4">
+            {variantOptionGroups.length > 0 ? (
+              variantOptionGroups.map((group) => (
+                <div key={group.name}>
+                  <p className="mb-2 text-sm font-semibold text-gray-700 dark:text-gray-300">
+                    {group.name}: {" "}
+                    <span className="font-normal text-gray-500 dark:text-gray-400">
+                      {String(selectedVariant?.attributes?.[group.name] ?? "Select")}
+                    </span>
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {group.values.map((value) => {
+                      const selected =
+                        String(selectedVariant?.attributes?.[group.name] ?? "") ===
+                        value;
+                      const available = activeVariants.some(
+                        (variant) =>
+                          String(variant.attributes?.[group.name] ?? "") === value &&
+                          variantAvailable(variant) > 0,
+                      );
+                      return (
+                        <button
+                          type="button"
+                          key={`${group.name}-${value}`}
+                          onClick={() => selectVariantOption(group.name, value)}
+                          disabled={!available}
+                          className={`rounded-lg border px-4 py-2 text-sm font-medium transition-all ${
+                            selected
+                              ? "border-brand-500 bg-brand-50 text-brand-700 ring-1 ring-brand-500 dark:bg-brand-950 dark:text-brand-300"
+                              : "border-gray-200 text-gray-700 hover:border-brand-300 dark:border-gray-700 dark:text-gray-300 dark:hover:border-brand-700"
+                          } ${!available ? "cursor-not-allowed opacity-35" : ""}`}
+                        >
+                          {value}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))
+            ) : (
+              <div>
+                <p className="mb-2 text-sm font-semibold text-gray-700 dark:text-gray-300">
+                  Options
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {activeVariants.map((variant) => {
+                    const available = variantAvailable(variant);
+                    return (
+                      <button
+                        type="button"
+                        key={variant.id}
+                        onClick={() => {
+                          setSelectedVariant(variant);
+                          setQuantity(1);
+                        }}
+                        disabled={available === 0}
+                        className={`rounded-lg border px-4 py-2 text-sm font-medium transition-all ${
+                          selectedVariant?.id === variant.id
+                            ? "border-brand-500 bg-brand-50 text-brand-700 dark:bg-brand-950 dark:text-brand-300"
+                            : "border-gray-200 text-gray-700 dark:border-gray-700 dark:text-gray-300"
+                        } ${available === 0 ? "cursor-not-allowed opacity-40" : ""}`}
+                      >
+                        {variant.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {selectedVariant && (
+              <div className="rounded-xl bg-gray-50 px-4 py-3 text-sm dark:bg-gray-800/70">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium text-gray-800 dark:text-gray-200">
+                    Selected: {selectedVariant.name}
+                  </span>
+                  <span
+                    className={
+                      variantAvailable(selectedVariant) > 0
+                        ? "text-green-600 dark:text-green-400"
+                        : "text-red-600 dark:text-red-400"
+                    }
                   >
-                    {variant.name}
-                    {available === 0 ? " (OOS)" : ` (${available} available)`}
-                  </button>
-                  );
-                })}
-            </div>
+                    {variantAvailable(selectedVariant) > 0
+                      ? `${variantAvailable(selectedVariant)} available`
+                      : "Out of stock"}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  Variant SKU: {selectedVariant.sku}
+                </p>
+              </div>
+            )}
           </div>
         )}
 

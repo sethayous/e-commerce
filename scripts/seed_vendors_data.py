@@ -1,176 +1,178 @@
 #!/usr/bin/env python3
-"""
-Seeds a fresh batch of vendor accounts.
+"""Upsert ten deterministic vendor stores with local profile images.
 
-Unlike seed_admin.py / seed_categories.py, vendors are *additive*: every run
-creates `count` (default 10) brand-new vendor accounts on top of whatever is
-already in the database, never reusing or duplicating an email or username
-that already exists.
-
-Vendor emails/usernames are sequentially numbered (vendor001, vendor002,
-...), picking up wherever the last run left off — see
-`utils.allocate_numbered_identity`. All vendors share one simple password
-(VENDOR_PASSWORD below) so they're easy to log into for testing; only the
-email/username/store name differ per account.
-
-Each vendor is also assigned a "specialty" category here (electronics,
-books, etc.) purely as an in-memory hint for seed_products_data.py to use —
-see `utils.SeededVendor`. It is NOT stored anywhere, since the User model
-has no such column; it's what gives different vendors different-looking
-catalogs instead of every vendor selling a random mix of everything.
+The seed intentionally leaves ``aba_qr_url`` empty. Vendors can demonstrate
+the KHQR upload workflow themselves from the Store tab.
 """
 
 from __future__ import annotations
 
-# --- Make the repo root importable (so `app.*` imports below resolve) -----
+import asyncio
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import asyncio
-import random
-
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.auth.user import User
 from app.models.enums.user import UserRole
-from seed_categories import CATEGORIES
+from seed_assets import AssetRequest, ensure_assets
 from utils import (
     SeededVendor,
-    allocate_numbered_identity,
     build_engine_and_factory,
-    get_existing_user_emails,
-    get_existing_usernames,
     make_password_hash,
     step,
     success,
 )
 
 VENDOR_PASSWORD = "VendorPass1"
-VENDOR_EMAIL_DOMAIN = "example.com"
-VENDOR_USERNAME_PREFIX = "vendor"
 
-# A handful of believable store names per category, so a vendor's display
-# name matches what it actually sells. If a run ever needs more names than a
-# category has here (unlikely — at most ~2 vendors land in the same
-# category per run of 10), names are simply reused; full_name has no
-# uniqueness constraint, so that's harmless.
-STORE_NAMES: dict[str, list[str]] = {
-    "electronics": [
-        "Nova Electronics Co.",
-        "CircuitHive Tech",
-        "Voltway Gadgets",
-        "Byteform Devices",
-        "Signal & Spark Electronics",
-        "Pixel Forge Tech",
-    ],
-    "clothing": [
-        "Northfield Apparel Co.",
-        "Harbor & Thread",
-        "Wildwood Clothing Co.",
-        "Meridian Menswear",
-        "Birchline Fashion House",
-        "Coastal Thread Co.",
-    ],
-    "books": [
-        "The Reading Nook",
-        "Storyline Books Co.",
-        "Chapter & Verse Books",
-        "Inkwell Book Traders",
-        "Paper Owl Books",
-        "The Bindery Bookshop",
-    ],
-    "home-garden": [
-        "Hearthstone Home Goods",
-        "Willow & Oak Living",
-        "Cedar Grove Home Co.",
-        "Northlane Interiors",
-        "Rivermill Home & Garden",
-        "Thistle & Co. Living",
-    ],
-    "sports": [
-        "Summit Sports Co.",
-        "Ridgeline Outdoor Gear",
-        "Trailhead Athletics",
-        "Basecamp Sports Supply",
-        "Momentum Fitness Co.",
-        "Outland Gear Co.",
-    ],
-    "beauty": [
-        "Lumine Beauty Co.",
-        "Petal & Stone Skincare",
-        "Glow Lab Cosmetics",
-        "Bloomwell Beauty",
-        "Aurelia Skincare Co.",
-        "Bare Bloom Beauty",
-    ],
-    "toys": [
-        "Playnest Toy Co.",
-        "Tinker Town Toys",
-        "Wonderblock Kids",
-        "Little Explorers Co.",
-        "BrightBrick Toy Traders",
-        "Sprocket & Sprout",
-    ],
-    "food-grocery": [
-        "Harvest & Co. Pantry",
-        "Golden Field Foods",
-        "Meadowbrook Market",
-        "Sunridge Provisions",
-        "Orchard Lane Grocers",
-        "Pure Pantry Co.",
-    ],
-}
+VENDOR_SPECS: list[dict[str, str]] = [
+    {
+        "username": "vendor001",
+        "email": "vendor001@example.com",
+        "full_name": "Angkor Tech Hub",
+        "specialty_slug": "electronics",
+        "phone": "+855 10 100 001",
+        "photo_query": "modern electronics store cambodia",
+    },
+    {
+        "username": "vendor002",
+        "email": "vendor002@example.com",
+        "full_name": "Mekong Style House",
+        "specialty_slug": "clothing",
+        "phone": "+855 10 100 002",
+        "photo_query": "fashion clothing boutique store",
+    },
+    {
+        "username": "vendor003",
+        "email": "vendor003@example.com",
+        "full_name": "Phnom Penh Book Corner",
+        "specialty_slug": "books",
+        "phone": "+855 10 100 003",
+        "photo_query": "cozy independent bookstore",
+    },
+    {
+        "username": "vendor004",
+        "email": "vendor004@example.com",
+        "full_name": "Tonle Home Living",
+        "specialty_slug": "home-garden",
+        "phone": "+855 10 100 004",
+        "photo_query": "home decor furniture store",
+    },
+    {
+        "username": "vendor005",
+        "email": "vendor005@example.com",
+        "full_name": "KhmerFit Sports",
+        "specialty_slug": "sports",
+        "phone": "+855 10 100 005",
+        "photo_query": "sports fitness equipment shop",
+    },
+    {
+        "username": "vendor006",
+        "email": "vendor006@example.com",
+        "full_name": "Lotus Glow Beauty",
+        "specialty_slug": "beauty",
+        "phone": "+855 10 100 006",
+        "photo_query": "beauty skincare cosmetics shop",
+    },
+    {
+        "username": "vendor007",
+        "email": "vendor007@example.com",
+        "full_name": "WonderKids Cambodia",
+        "specialty_slug": "toys",
+        "phone": "+855 10 100 007",
+        "photo_query": "colorful educational toy store",
+    },
+    {
+        "username": "vendor008",
+        "email": "vendor008@example.com",
+        "full_name": "FreshHarvest Market",
+        "specialty_slug": "food-grocery",
+        "phone": "+855 10 100 008",
+        "photo_query": "fresh grocery market store",
+    },
+    {
+        "username": "vendor009",
+        "email": "vendor009@example.com",
+        "full_name": "Digital Kampuchea",
+        "specialty_slug": "electronics",
+        "phone": "+855 10 100 009",
+        "photo_query": "computer gadget technology store",
+    },
+    {
+        "username": "vendor010",
+        "email": "vendor010@example.com",
+        "full_name": "Silk Road Fashion",
+        "specialty_slug": "clothing",
+        "phone": "+855 10 100 010",
+        "photo_query": "premium clothing fashion boutique",
+    },
+]
 
-# Safety net: if seed_categories.CATEGORIES ever changes, this fails loudly
-# at import time instead of KeyError-ing deep inside a loop later.
-_ALL_CATEGORY_SLUGS = [c["slug"] for c in CATEGORIES]
-assert set(STORE_NAMES.keys()) == set(_ALL_CATEGORY_SLUGS), (
-    "STORE_NAMES in seed_vendors_data.py is out of sync with CATEGORIES in "
-    "seed_categories.py — every category needs a list of store names."
-)
 
+async def seed_vendors(
+    session: AsyncSession,
+    count: int = 10,
+) -> list[SeededVendor]:
+    if count != len(VENDOR_SPECS):
+        raise ValueError(
+            f"The deterministic demo catalog defines exactly {len(VENDOR_SPECS)} vendors."
+        )
 
-async def seed_vendors(session: AsyncSession, count: int = 10) -> list[SeededVendor]:
-    """Create `count` brand-new vendor accounts and return them."""
-    step(f"🏪 Creating {count} new vendors…")
+    step("🏪 Upserting vendor stores and store photos…")
+    avatar_urls = await ensure_assets(
+        [
+            AssetRequest(
+                kind="vendor",
+                key=spec["username"],
+                title=spec["full_name"],
+                subtitle="Verified PhsarKhmer Store",
+                query=spec["photo_query"],
+                category_slug=spec["specialty_slug"],
+                width=720,
+                height=720,
+            )
+            for spec in VENDOR_SPECS
+        ]
+    )
 
-    existing_emails = await get_existing_user_emails(session)
-    existing_usernames = await get_existing_usernames(session)
-
-    # Shuffle so which categories get "doubled up" (when count > number of
-    # categories) varies from run to run instead of always being the same
-    # trailing ones.
-    category_slugs = list(STORE_NAMES.keys())
-    random.shuffle(category_slugs)
+    result = await session.execute(
+        select(User).where(
+            or_(
+                User.email.in_([spec["email"] for spec in VENDOR_SPECS]),
+                User.username.in_([spec["username"] for spec in VENDOR_SPECS]),
+            )
+        )
+    )
+    matched_users = list(result.scalars().all())
+    by_email = {user.email: user for user in matched_users}
+    by_username = {user.username: user for user in matched_users}
 
     seeded: list[SeededVendor] = []
-    for i in range(count):
-        specialty_slug = category_slugs[i % len(category_slugs)]
-        store_name = random.choice(STORE_NAMES[specialty_slug])
+    created = 0
+    for spec in VENDOR_SPECS:
+        vendor = by_email.get(spec["email"]) or by_username.get(spec["username"])
+        if vendor is None:
+            vendor = User(email=spec["email"], username=spec["username"])
+            session.add(vendor)
+            created += 1
 
-        email, username = allocate_numbered_identity(
-            VENDOR_USERNAME_PREFIX,
-            VENDOR_EMAIL_DOMAIN,
-            existing_emails,
-            existing_usernames,
-        )
-
-        vendor = User(
-            email=email,
-            username=username,
-            hashed_password=make_password_hash(VENDOR_PASSWORD),
-            full_name=store_name,
-            role=UserRole.VENDOR,
-            is_active=True,
-            is_email_verified=True,
-        )
-        session.add(vendor)
-        seeded.append(SeededVendor(user=vendor, specialty_slug=specialty_slug))
+        vendor.username = spec["username"]
+        vendor.hashed_password = make_password_hash(VENDOR_PASSWORD)
+        vendor.full_name = spec["full_name"]
+        vendor.phone = spec["phone"]
+        vendor.role = UserRole.VENDOR
+        vendor.is_active = True
+        vendor.is_email_verified = True
+        vendor.avatar_url = avatar_urls[spec["username"]]
+        vendor.aba_qr_url = None
+        seeded.append(SeededVendor(user=vendor, specialty_slug=spec["specialty_slug"]))
 
     await session.flush()
-    success(f"{count} vendors created (all use password: {VENDOR_PASSWORD}).")
+    success(f"Vendors ready ({created} created, {len(seeded) - created} updated).")
     return seeded
 
 
