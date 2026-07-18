@@ -85,8 +85,7 @@ class OrderService:
         for item in line_items:
             vendor_id = item["vendor_id"]
             vendor_subtotals[vendor_id] = money(
-                vendor_subtotals.get(vendor_id, Decimal("0.00"))
-                + item["total_price"]
+                vendor_subtotals.get(vendor_id, Decimal("0.00")) + item["total_price"]
             )
         discount_shares = self._allocate_amount(discount, vendor_subtotals)
         tax_shares = self._allocate_amount(tax, vendor_subtotals)
@@ -202,7 +201,10 @@ class OrderService:
                     performed_by=performed_by,
                 )
 
-        paid = order.payment is not None and order.payment.status == PaymentStatus.SUCCEEDED
+        paid = (
+            order.payment is not None
+            and order.payment.status == PaymentStatus.SUCCEEDED
+        )
         confirmed_at = datetime.now(UTC) if paid else None
         for fulfillment in order.fulfillments:
             if fulfillment.status == OrderStatus.PENDING:
@@ -217,15 +219,15 @@ class OrderService:
         await self._db.flush()
         return await self.get_order(order.id)
 
-
-    async def mark_aba_payments_submitted(
-        self, order_id: UUID, user_id: UUID
-    ) -> Order:
+    async def mark_aba_payments_submitted(self, order_id: UUID, user_id: UUID) -> Order:
         """Record the customer's claim that all vendor KHQR payments were sent."""
         order = await self._orders.get_with_details(order_id, for_update=True)
         if order is None or order.user_id != user_id:
             raise NotFoundException("Order", order_id)
-        if order.payment is None or order.payment.provider != PaymentProvider.ABA_PAYWAY:
+        if (
+            order.payment is None
+            or order.payment.provider != PaymentProvider.ABA_PAYWAY
+        ):
             raise PaymentException("This order is not using ABA KHQR payment")
         if order.status in {OrderStatus.CANCELLED, OrderStatus.REFUNDED}:
             raise ValidationException(
@@ -248,22 +250,43 @@ class OrderService:
     async def confirm_vendor_aba_payment(
         self, vendor_id: UUID, order_id: UUID
     ) -> OrderFulfillment:
-        fulfillment = await self._fulfillments.get_for_vendor_order(
+        fulfillments = await self._fulfillments.list_for_vendor_order(
             vendor_id, order_id, for_update=True
         )
-        if fulfillment is None:
+        if not fulfillments:
             raise NotFoundException("Vendor fulfillment", order_id)
+
+        fulfillment = fulfillments[0]
         order = fulfillment.order
-        if order.payment is None or order.payment.provider != PaymentProvider.ABA_PAYWAY:
+        if (
+            order.payment is None
+            or order.payment.provider != PaymentProvider.ABA_PAYWAY
+        ):
             raise PaymentException("This order is not using vendor ABA KHQR payment")
-        if fulfillment.payment_status == PaymentStatus.SUCCEEDED:
+        if all(
+            entry.payment_status == PaymentStatus.SUCCEEDED for entry in fulfillments
+        ):
             return fulfillment
-        if fulfillment.status != OrderStatus.PENDING:
+        invalid = next(
+            (
+                entry
+                for entry in fulfillments
+                if entry.payment_status != PaymentStatus.SUCCEEDED
+                and entry.status != OrderStatus.PENDING
+            ),
+            None,
+        )
+        if invalid is not None:
             raise ValidationException(
-                f"Payment cannot be confirmed while fulfillment is '{fulfillment.status}'"
+                f"Payment cannot be confirmed while fulfillment is '{invalid.status}'"
             )
 
-        for item in sorted(fulfillment.items, key=lambda entry: str(entry.variant_id)):
+        unique_items = {item.id: item for entry in fulfillments for item in entry.items}
+        items = sorted(
+            unique_items.values(),
+            key=lambda entry: str(entry.variant_id),
+        )
+        for item in items:
             if item.variant_id is None:
                 raise ValidationException(
                     f"Order item {item.id} is missing its variant reference"
@@ -276,19 +299,19 @@ class OrderService:
             )
 
         confirmed_at = datetime.now(UTC)
-        fulfillment.payment_status = PaymentStatus.SUCCEEDED
-        fulfillment.payment_submitted_at = (
-            fulfillment.payment_submitted_at or confirmed_at
-        )
-        fulfillment.payment_confirmed_at = confirmed_at
-        fulfillment.status = OrderStatus.CONFIRMED
+        for entry in fulfillments:
+            entry.payment_status = PaymentStatus.SUCCEEDED
+            entry.payment_submitted_at = entry.payment_submitted_at or confirmed_at
+            entry.payment_confirmed_at = confirmed_at
+            entry.status = OrderStatus.CONFIRMED
+            self._db.add(entry)
+
         gateway_data = dict(order.payment.gateway_data or {})
         confirmed_vendors = set(gateway_data.get("confirmed_vendor_ids", []))
         confirmed_vendors.add(str(vendor_id))
         gateway_data["confirmed_vendor_ids"] = sorted(confirmed_vendors)
         order.payment.gateway_data = gateway_data
         self._db.add(order.payment)
-        self._db.add(fulfillment)
         await self._sync_parent_order(order.id)
         await self._sync_parent_payment(order.id)
         await self._db.flush()
@@ -312,12 +335,16 @@ class OrderService:
             not in {OrderStatus.PENDING, OrderStatus.CONFIRMED, OrderStatus.CANCELLED}
             for fulfillment in order.fulfillments
         ):
-            raise ValidationException("An order already being fulfilled cannot be cancelled")
+            raise ValidationException(
+                "An order already being fulfilled cannot be cancelled"
+            )
         if order.payment is not None and order.payment.status in {
             PaymentStatus.SUCCEEDED,
             PaymentStatus.PARTIALLY_REFUNDED,
         }:
-            raise ValidationException("Paid orders must be refunded through the payment flow")
+            raise ValidationException(
+                "Paid orders must be refunded through the payment flow"
+            )
 
         for item in sorted(order.items, key=lambda entry: str(entry.variant_id)):
             if item.variant_id is None:
@@ -335,7 +362,9 @@ class OrderService:
                     performed_by=performed_by,
                 )
             else:
-                await self._inventory.release_reservation(item.variant_id, item.quantity)
+                await self._inventory.release_reservation(
+                    item.variant_id, item.quantity
+                )
 
         if order.coupon_id is not None:
             coupon = await self._coupon_repo.get_by_id(order.coupon_id, for_update=True)
@@ -355,10 +384,10 @@ class OrderService:
     async def update_vendor_fulfillment_status(
         self, vendor_id: UUID, order_id: UUID, status: OrderStatus
     ) -> OrderFulfillment:
-        fulfillment = await self._fulfillments.get_for_vendor_order(
+        fulfillments = await self._fulfillments.list_for_vendor_order(
             vendor_id, order_id, for_update=True
         )
-        if fulfillment is None:
+        if not fulfillments:
             raise NotFoundException("Vendor fulfillment", order_id)
 
         allowed = {
@@ -366,27 +395,38 @@ class OrderService:
             OrderStatus.PROCESSING: {OrderStatus.SHIPPED},
             OrderStatus.SHIPPED: {OrderStatus.DELIVERED},
         }
-        if status not in allowed.get(fulfillment.status, set()):
+        invalid = next(
+            (
+                entry
+                for entry in fulfillments
+                if entry.status != status
+                and status not in allowed.get(entry.status, set())
+            ),
+            None,
+        )
+        if invalid is not None:
             raise ValidationException(
-                f"Cannot transition fulfillment from '{fulfillment.status}' to '{status}'"
+                f"Cannot transition fulfillment from '{invalid.status}' to '{status}'"
             )
 
-        fulfillment.status = status
-        if (
-            status == OrderStatus.DELIVERED
-            and fulfillment.order.payment is not None
-            and fulfillment.order.payment.provider == PaymentProvider.COD
-            and fulfillment.payment_status == PaymentStatus.PENDING
-        ):
-            fulfillment.payment_status = PaymentStatus.SUCCEEDED
-            fulfillment.payment_confirmed_at = datetime.now(UTC)
+        confirmed_at = datetime.now(UTC)
+        for entry in fulfillments:
+            entry.status = status
+            if (
+                status == OrderStatus.DELIVERED
+                and entry.order.payment is not None
+                and entry.order.payment.provider == PaymentProvider.COD
+                and entry.payment_status == PaymentStatus.PENDING
+            ):
+                entry.payment_status = PaymentStatus.SUCCEEDED
+                entry.payment_confirmed_at = confirmed_at
+            self._db.add(entry)
 
-        self._db.add(fulfillment)
         await self._sync_parent_order(order_id)
         await self._sync_parent_payment(order_id)
         await self._db.flush()
         refreshed = await self._fulfillments.get_for_vendor_order(vendor_id, order_id)
-        return refreshed or fulfillment
+        return refreshed or fulfillments[0]
 
     async def set_status(self, order_id: UUID, status: OrderStatus) -> Order:
         """Administrative status change applied to every active fulfillment."""
@@ -442,7 +482,11 @@ class OrderService:
         lines: list[dict] = []
         for cart_item in sorted(cart_items, key=lambda entry: str(entry.variant_id)):
             variant = cart_item.variant
-            if variant is None or not variant.is_active or not variant.product.is_active:
+            if (
+                variant is None
+                or not variant.is_active
+                or not variant.product.is_active
+            ):
                 raise ValidationException(
                     f"Variant {cart_item.variant_id} is no longer available"
                 )
