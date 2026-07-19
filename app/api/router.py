@@ -11,6 +11,7 @@ from app.api.chatbot.router import router as chatbot_router
 from app.api.coupons.router import router as coupons_router
 from app.api.inventory.router import router as inventory_router
 from app.api.logistics.router import router as logistics_router
+from app.api.notifications.router import router as notifications_router
 from app.api.orders.router import router as orders_router
 from app.api.payments.router import router as payments_router
 from app.api.products.router import router as products_router
@@ -27,16 +28,17 @@ for child_router in (
     categories_router,
     products_router,
     reviews_router,
+    wishlist_router,
     inventory_router,
     cart_router,
     coupons_router,
     orders_router,
     payments_router,
     logistics_router,
+    notifications_router,
     recommendations_router,
     analytics_router,
     chatbot_router,
-    wishlist_router,
     vendor_router,
     admin_router,
 ):

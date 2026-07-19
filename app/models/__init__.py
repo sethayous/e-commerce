@@ -37,6 +37,9 @@ from .orders.order import Order
 from .orders.order_fulfillment import OrderFulfillment
 from .orders.order_item import OrderItem
 
+# Notifications
+from .notifications.push_device import PushNotificationDevice
+
 # Payments
 from .payments.payment import Payment
 from .payments.saved_payment_method import SavedPaymentMethod
@@ -64,6 +67,7 @@ __all__ = [
     "OrderItem",
     "Payment",
     "SavedPaymentMethod",
+    "PushNotificationDevice",
     "Shipment",
     "Coupon",
     "BehaviorEvent",

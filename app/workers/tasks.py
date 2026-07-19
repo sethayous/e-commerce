@@ -39,6 +39,7 @@ celery_app.conf.update(
         "app.workers.tasks.send_welcome_email": {"queue": "emails"},
         "app.workers.tasks.train_recommendation_model": {"queue": "ml"},
         "app.workers.tasks.process_payment_webhook": {"queue": "payments"},
+        "app.workers.tasks.send_order_status_push": {"queue": "default"},
         "app.workers.tasks.*": {"queue": "default"},
     },
     beat_schedule={
@@ -219,3 +220,89 @@ def process_payment_webhook(
         "reason": "webhook_is_processed_by_provider_endpoint",
         "provider": provider,
     }
+
+
+@celery_app.task(
+    name="app.workers.tasks.send_order_status_push",
+    bind=True,
+    max_retries=3,
+)
+def send_order_status_push(
+    self, order_id: str, vendor_id: str, fulfillment_status: str
+) -> dict[str, Any]:
+    """Notify the customer after a vendor advances its store fulfillment."""
+
+    async def execute() -> dict[str, Any]:
+        from uuid import UUID
+
+        from sqlalchemy import select
+        from sqlalchemy.orm import joinedload
+
+        from app.models.orders.order_fulfillment import OrderFulfillment
+        from app.repositories.push_notification_repository import (
+            PushNotificationRepository,
+        )
+        from app.services.push_notification_service import send_fcm_notification
+
+        async with _task_session() as db:
+            result = await db.execute(
+                select(OrderFulfillment)
+                .where(
+                    OrderFulfillment.order_id == UUID(order_id),
+                    OrderFulfillment.vendor_id == UUID(vendor_id),
+                )
+                .options(
+                    joinedload(OrderFulfillment.order),
+                    joinedload(OrderFulfillment.vendor),
+                )
+            )
+            fulfillment = result.scalar_one_or_none()
+            if fulfillment is None:
+                return {"status": "skipped", "reason": "fulfillment_not_found"}
+
+            tokens = await PushNotificationRepository(db).list_active_tokens(
+                fulfillment.order.user_id
+            )
+            status_value = fulfillment_status.lower()
+            title_by_status = {
+                "processing": f"Order {fulfillment.order.order_number} is being prepared",
+                "shipped": f"Order {fulfillment.order.order_number} has shipped",
+                "delivered": f"Order {fulfillment.order.order_number} was delivered",
+            }
+            body_by_status = {
+                "processing": (
+                    f"{fulfillment.vendor.full_name} started processing your products."
+                ),
+                "shipped": f"{fulfillment.vendor.full_name} shipped your products.",
+                "delivered": (
+                    f"{fulfillment.vendor.full_name} marked your products as delivered."
+                ),
+            }
+            title = title_by_status.get(
+                status_value, f"Order {fulfillment.order.order_number} updated"
+            )
+            body = body_by_status.get(
+                status_value,
+                f"{fulfillment.vendor.full_name} changed the store status to "
+                f"{status_value.replace('_', ' ')}.",
+            )
+            return await asyncio.to_thread(
+                send_fcm_notification,
+                tokens=tokens,
+                title=title,
+                body=body,
+                data={
+                    "type": "order_status",
+                    "order_id": order_id,
+                    "vendor_id": vendor_id,
+                    "status": status_value,
+                    "route": f"/orders/{order_id}",
+                },
+            )
+
+    try:
+        return _run(execute())
+    except Exception as exc:
+        logger.exception("Order status push failed for order %s", order_id)
+        countdown = min(900, 30 * (2**self.request.retries))
+        raise self.retry(exc=exc, countdown=countdown)

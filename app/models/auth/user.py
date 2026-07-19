@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from app.models.orders.order import Order
     from app.models.orders.order_fulfillment import OrderFulfillment
     from app.models.payments.saved_payment_method import SavedPaymentMethod
+    from app.models.notifications.push_device import PushNotificationDevice
 
 
 class User(TimestampMixin, Base):
@@ -91,6 +92,11 @@ class User(TimestampMixin, Base):
         passive_deletes=True,
     )
     saved_payment_methods: Mapped[list["SavedPaymentMethod"]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    push_notification_devices: Mapped[list["PushNotificationDevice"]] = relationship(
         back_populates="user",
         cascade="all, delete-orphan",
         passive_deletes=True,
