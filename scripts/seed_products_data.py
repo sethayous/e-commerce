@@ -518,6 +518,10 @@ async def seed_products(
     for seed in seeds:
         product = existing_products.get(seed.sku)
         if product is None:
+            # Explicitly initialise relationship collections before the first
+            # flush. Once a new object becomes persistent, reading an
+            # uninitialised relationship can trigger an async lazy-load and
+            # raise MissingGreenlet.
             product = Product(
                 sku=seed.sku,
                 vendor_id=seed.vendor.user.id,
@@ -525,6 +529,8 @@ async def seed_products(
                 name=seed.name,
                 slug=seed.slug,
                 base_price=seed.base_price,
+                images=[],
+                variants=[],
             )
             session.add(product)
             existing_products[seed.sku] = product
@@ -547,11 +553,10 @@ async def seed_products(
         product.view_count = seed.view_count
         product.average_rating = Decimal("0.00")
         product.review_count = 0
-        await session.flush()
 
-        # Product images are not referenced by carts/orders, so replacing them is safe.
-        for image in list(product.images):
-            await session.delete(image)
+        # Existing products were eager-loaded above, while new products have
+        # an explicitly initialised collection. Replacing the loaded collection
+        # lets delete-orphan remove old rows without any implicit database I/O.
         product.images.clear()
         product.images.append(
             ProductImage(
@@ -571,22 +576,40 @@ async def seed_products(
         for variant_seed in seed.variants:
             variant = variants_by_sku.get(variant_seed.sku)
             if variant is None:
+                # Create the one-to-one inventory object before flushing the new
+                # variant. Reading variant.inventory after a flush would otherwise
+                # attempt another async lazy-load.
+                inventory = Inventory(
+                    quantity_on_hand=variant_seed.quantity,
+                    quantity_reserved=0,
+                )
                 variant = ProductVariant(
-                    product=product, sku=variant_seed.sku, name=variant_seed.name
+                    product=product,
+                    sku=variant_seed.sku,
+                    name=variant_seed.name,
+                    inventory=inventory,
                 )
                 session.add(variant)
                 created_variants += 1
+                is_new_inventory = True
+            else:
+                # Existing variants and their inventory were eager-loaded by the
+                # initial query, so this access never performs implicit I/O.
+                inventory = variant.inventory
+                is_new_inventory = inventory is None
+                if inventory is None:
+                    inventory = Inventory(
+                        variant=variant,
+                        quantity_on_hand=variant_seed.quantity,
+                        quantity_reserved=0,
+                    )
+                    session.add(inventory)
+
             variant.name = variant_seed.name
             variant.price_modifier = variant_seed.price_modifier
             variant.attributes = variant_seed.attributes
             variant.is_active = True
-            await session.flush()
 
-            inventory = variant.inventory
-            is_new_inventory = inventory is None
-            if inventory is None:
-                inventory = Inventory(variant=variant)
-                session.add(inventory)
             if is_new_inventory:
                 inventory.quantity_on_hand = variant_seed.quantity
                 inventory.quantity_reserved = 0
