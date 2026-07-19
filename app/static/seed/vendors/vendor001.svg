@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="720" viewBox="0 0 720 720">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="hsl(350 70% 54%)"/>
+      <stop offset="1" stop-color="hsl(44 76% 42%)"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="42%" r="52%">
+      <stop offset="0" stop-color="white" stop-opacity=".42"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="22" stdDeviation="18" flood-color="#111827" flood-opacity=".28"/>
+    </filter>
+  </defs>
+  <rect width="720" height="720" rx="80" fill="url(#bg)"/>
+  <circle cx="576" cy="129" r="158" fill="hsl(170 82% 82%)" opacity=".25"/>
+  <circle cx="129" cy="187" r="93" fill="white" opacity=".12"/>
+  <rect x="64" y="57" width="590" height="446" rx="60" fill="url(#glow)"/>
+  <g filter="url(#shadow)">
+    <circle cx="360" cy="288" r="216" fill="white" opacity=".92"/>
+    <text x="360" y="335" text-anchor="middle" font-size="194" font-family="Arial, sans-serif">⚡</text>
+  </g>
+  <rect x="57" y="525" width="604" height="136" rx="32" fill="#111827" opacity=".84"/>
+  <text x="360" y="579" text-anchor="middle" fill="white" font-size="29" font-weight="700" font-family="Arial, sans-serif">Angkor Tech Hub</text>
+  <text x="360" y="619" text-anchor="middle" fill="#e5e7eb" font-size="18" font-family="Arial, sans-serif">Verified PhsarKhmer Store</text>
+  <text x="57" y="694" fill="white" opacity=".72" font-size="13" font-family="Arial, sans-serif">PhsarKhmer Demo Catalog</text>
+</svg>

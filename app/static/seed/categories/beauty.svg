@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="700" viewBox="0 0 1200 700">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="hsl(353 70% 54%)"/>
+      <stop offset="1" stop-color="hsl(48 76% 42%)"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="42%" r="52%">
+      <stop offset="0" stop-color="white" stop-opacity=".42"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="22" stdDeviation="18" flood-color="#111827" flood-opacity=".28"/>
+    </filter>
+  </defs>
+  <rect width="1200" height="700" rx="56" fill="url(#bg)"/>
+  <circle cx="960" cy="126" r="264" fill="hsl(173 82% 82%)" opacity=".25"/>
+  <circle cx="216" cy="182" r="156" fill="white" opacity=".12"/>
+  <rect x="108" y="56" width="983" height="434" rx="42" fill="url(#glow)"/>
+  <g filter="url(#shadow)">
+    <circle cx="600" cy="280" r="175" fill="white" opacity=".92"/>
+    <text x="600" y="318" text-anchor="middle" font-size="157" font-family="Arial, sans-serif">✨</text>
+  </g>
+  <rect x="96" y="511" width="1008" height="133" rx="32" fill="#111827" opacity=".84"/>
+  <text x="600" y="563" text-anchor="middle" fill="white" font-size="49" font-weight="700" font-family="Arial, sans-serif">Beauty</text>
+  <text x="600" y="602" text-anchor="middle" fill="#e5e7eb" font-size="30" font-family="Arial, sans-serif">Shop the PhsarKhmer collection</text>
+  <text x="96" y="675" fill="white" opacity=".72" font-size="22" font-family="Arial, sans-serif">PhsarKhmer Demo Catalog</text>
+</svg>

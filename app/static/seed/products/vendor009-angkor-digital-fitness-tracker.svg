@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="900" viewBox="0 0 900 900">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="hsl(49 70% 54%)"/>
+      <stop offset="1" stop-color="hsl(136 76% 42%)"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="42%" r="52%">
+      <stop offset="0" stop-color="white" stop-opacity=".42"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="22" stdDeviation="18" flood-color="#111827" flood-opacity=".28"/>
+    </filter>
+  </defs>
+  <rect width="900" height="900" rx="56" fill="url(#bg)"/>
+  <circle cx="720" cy="162" r="198" fill="hsl(229 82% 82%)" opacity=".25"/>
+  <circle cx="162" cy="234" r="117" fill="white" opacity=".12"/>
+  <rect x="81" y="72" width="738" height="558" rx="42" fill="url(#glow)"/>
+  <g filter="url(#shadow)">
+    <circle cx="450" cy="360" r="225" fill="white" opacity=".92"/>
+    <text x="450" y="409" text-anchor="middle" font-size="202" font-family="Arial, sans-serif">⚡</text>
+  </g>
+  <rect x="72" y="657" width="756" height="171" rx="32" fill="#111827" opacity=".84"/>
+  <text x="450" y="724" text-anchor="middle" fill="white" font-size="36" font-weight="700" font-family="Arial, sans-serif">Angkor Digital Fitness Tracker</text>
+  <text x="450" y="774" text-anchor="middle" fill="#e5e7eb" font-size="22" font-family="Arial, sans-serif">Digital Kampuchea</text>
+  <text x="72" y="868" fill="white" opacity=".72" font-size="17" font-family="Arial, sans-serif">PhsarKhmer Demo Catalog</text>
+</svg>
