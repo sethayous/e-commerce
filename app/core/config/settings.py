@@ -59,7 +59,14 @@ class Settings(BaseSettings):
     REFRESH_TOKEN_EXPIRE_DAYS: int = Field(default=7, gt=0)
     BCRYPT_ROUNDS: int = Field(default=12, ge=10, le=16)
     BACKEND_CORS_ORIGINS: CsvList = []
-    ALLOWED_HOSTS: CsvList = ["localhost", "127.0.0.1", "testserver"]
+    ALLOWED_HOSTS: CsvList = [
+        "localhost",
+        "127.0.0.1",
+        "10.0.2.2",
+        "host.docker.internal",
+        "api",
+        "testserver",
+    ]
     ENABLE_RATE_LIMITING: bool = True
     RATE_LIMIT_REQUESTS: int = Field(default=100, gt=0)
     RATE_LIMIT_PERIOD: int = Field(default=60, gt=0)
@@ -132,25 +139,9 @@ class Settings(BaseSettings):
     PAYPAL_MODE: Literal["sandbox", "live"] = "sandbox"
     ABA_PAYWAY_API_KEY: SecretStr = SecretStr("")
     ABA_PAYWAY_MERCHANT_ID: str = ""
-    ABA_PAYWAY_MODE: Literal["sandbox", "live"] = "sandbox"
-    ABA_PAYWAY_BASE_URL: str = ""
 
     FRONTEND_URL: str = "http://localhost:3000"
     BACKEND_URL: str = "http://localhost:8000"
-
-    @property
-    def PAYPAL_API_BASE_URL(self) -> str:
-        if self.PAYPAL_MODE == "live":
-            return "https://api-m.paypal.com"
-        return "https://api-m.sandbox.paypal.com"
-
-    @property
-    def EFFECTIVE_ABA_PAYWAY_BASE_URL(self) -> str:
-        if self.ABA_PAYWAY_BASE_URL.strip():
-            return self.ABA_PAYWAY_BASE_URL.rstrip("/")
-        if self.ABA_PAYWAY_MODE == "live":
-            return "https://checkout.payway.com.kh"
-        return "https://checkout-sandbox.payway.com.kh"
 
     @property
     def ASYNC_DATABASE_URL(self) -> str:
