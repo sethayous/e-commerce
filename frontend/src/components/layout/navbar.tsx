@@ -37,9 +37,7 @@ export function Navbar() {
   const user = useUser();
   const isAuthenticated = useIsAuthenticated();
   const logout = useAuthStore((s) => s.logout);
-  const cartItemCount = useCartStore(
-    (s) => s.cart?.items.reduce((a, i) => a + i.quantity, 0) ?? 0,
-  );
+  const cartProductCount = useCartStore((s) => s.cart?.items.length ?? 0);
   const openCart = useCartStore((s) => s.openCart);
   const fetchCart = useCartStore((s) => s.fetchCart);
 
@@ -187,9 +185,9 @@ export function Navbar() {
               aria-label="Cart"
             >
               <ShoppingCart className="w-5 h-5 text-gray-700 dark:text-gray-300" />
-              {cartItemCount > 0 && (
+              {cartProductCount > 0 && (
                 <span className="absolute -top-0.5 -right-0.5 min-w-4.5 h-4.5 bg-orange-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center px-1">
-                  {cartItemCount > 99 ? "99+" : cartItemCount}
+                  {cartProductCount > 99 ? "99+" : cartProductCount}
                 </span>
               )}
             </button>

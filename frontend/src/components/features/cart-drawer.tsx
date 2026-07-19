@@ -45,7 +45,7 @@ export function CartDrawer() {
             </h2>
             {items.length > 0 && (
               <span className="rounded-full bg-brand-100 px-2 py-0.5 text-xs font-bold text-brand-700 dark:bg-brand-900 dark:text-brand-300">
-                {items.reduce((total, item) => total + item.quantity, 0)}
+                {items.length}
               </span>
             )}
           </div>
