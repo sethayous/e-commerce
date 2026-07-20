@@ -65,6 +65,7 @@ class VendorQrInstruction(BaseModel):
     amount: Decimal
     currency: str = "USD"
 
+
 class PaymentActionResponse(BaseModel):
     """Browser action required after a payment is initiated."""
 
@@ -76,6 +77,7 @@ class PaymentActionResponse(BaseModel):
     fields: dict[str, str] | None = None
     client_secret: str | None = None
     client_token: str | None = None
+    client_id: str | None = None
     vendor_qr_payments: list[VendorQrInstruction] | None = None
 
 

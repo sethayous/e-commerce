@@ -140,6 +140,11 @@ class Settings(BaseSettings):
     ABA_PAYWAY_API_KEY: SecretStr = SecretStr("")
     ABA_PAYWAY_MERCHANT_ID: str = ""
 
+    # Mobile push notifications / Firebase Cloud Messaging
+    FCM_ENABLED: bool = False
+    FIREBASE_PROJECT_ID: str = ""
+    FIREBASE_CREDENTIALS_BASE64: SecretStr = SecretStr("")
+
     FRONTEND_URL: str = "http://localhost:3000"
     BACKEND_URL: str = "http://localhost:8000"
 

@@ -55,6 +55,7 @@ class PaymentAction:
     fields: dict[str, str] | None = None
     client_secret: str | None = None
     client_token: str | None = None
+    client_id: str | None = None
     vendor_qr_payments: list[dict[str, Any]] | None = None
 
 
@@ -474,7 +475,11 @@ class PayPalGateway(PaymentGateway):
                 "paypal_status": data.get("status"),
                 "ui_mode": "card_fields",
             },
-            action=PaymentAction(type="paypal_card", client_token=client_token),
+            action=PaymentAction(
+                type="paypal_card",
+                client_token=client_token,
+                client_id=self._client_id,
+            ),
         )
 
     @staticmethod

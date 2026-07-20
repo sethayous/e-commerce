@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -36,6 +37,7 @@ from app.services.product_service import ProductService
 from app.services.vendor_service import VendorService
 
 router = APIRouter(prefix="/vendor", tags=["Vendor"])
+logger = logging.getLogger(__name__)
 
 _ALLOWED_IMAGE_TYPES = {
     "image/jpeg": ".jpg",
@@ -58,14 +60,14 @@ async def _save_vendor_image(
         raise ValidationException("The uploaded image is empty")
 
     valid_signature = (
-        extension == ".jpg" and content.startswith(b"\xff\xd8\xff")
-    ) or (
-        extension == ".png" and content.startswith(b"\x89PNG\r\n\x1a\n")
-    ) or (
-        extension == ".webp"
-        and len(content) >= 12
-        and content[:4] == b"RIFF"
-        and content[8:12] == b"WEBP"
+        (extension == ".jpg" and content.startswith(b"\xff\xd8\xff"))
+        or (extension == ".png" and content.startswith(b"\x89PNG\r\n\x1a\n"))
+        or (
+            extension == ".webp"
+            and len(content) >= 12
+            and content[:4] == b"RIFF"
+            and content[8:12] == b"WEBP"
+        )
     )
     if not valid_signature:
         raise ValidationException("The uploaded file is not a valid image")
@@ -78,9 +80,7 @@ async def _save_vendor_image(
 
 
 @router.get("/profile", response_model=VendorStoreProfileResponse)
-async def vendor_profile(
-    current_user: VendorUser, db: AsyncSession = Depends(get_db)
-):
+async def vendor_profile(current_user: VendorUser, db: AsyncSession = Depends(get_db)):
     return await VendorService(db).profile(current_user.id)
 
 
@@ -202,11 +202,25 @@ async def update_order_status(
     current_user: VendorUser,
     db: AsyncSession = Depends(get_db),
 ):
-    return await VendorService(db).update_order_status(
+    result = await VendorService(db).update_order_status(
         current_user.id,
         order_id,
         payload.status,
     )
+    # Commit the status first so the background notification task only reads
+    # durable order state. A delivery failure must not roll back fulfillment.
+    await db.commit()
+    try:
+        from app.workers.tasks import send_order_status_push
+
+        send_order_status_push.delay(
+            str(order_id), str(current_user.id), payload.status.value
+        )
+    except Exception:
+        logger.exception(
+            "Could not enqueue customer order-status notification for %s", order_id
+        )
+    return result
 
 
 @router.get("/products", response_model=PaginatedResponse[VendorProductResponse])
