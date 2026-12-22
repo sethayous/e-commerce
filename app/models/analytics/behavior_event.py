@@ -9,11 +9,11 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Optional
 
 from sqlalchemy import UUID, DateTime, Enum, ForeignKey, Index, String, func
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.mutable import MutableDict
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database.session import Base
+from app.core.database.types import JSONType
 from app.models.enums.analytics import EventType
 
 if TYPE_CHECKING:
@@ -47,7 +47,7 @@ class BehaviorEvent(Base):
     )
     event_type: Mapped[EventType] = mapped_column(Enum(EventType), nullable=False)
     event_data: Mapped[Optional[dict]] = mapped_column(
-        MutableDict.as_mutable(JSONB)
+        MutableDict.as_mutable(JSONType)
     )  # search query, referrer, etc.
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

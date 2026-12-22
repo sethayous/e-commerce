@@ -8,11 +8,11 @@ import uuid
 from typing import TYPE_CHECKING, Optional
 
 from sqlalchemy import UUID, Boolean, CheckConstraint, ForeignKey, Integer, String
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.mutable import MutableList
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database.session import Base
+from app.core.database.types import JSONType
 from app.models.mixins.timestamp import TimestampMixin
 
 if TYPE_CHECKING:
@@ -36,7 +36,7 @@ class ChatbotConversation(TimestampMixin, Base):
     )
     session_id: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     messages: Mapped[list[dict]] = mapped_column(
-        MutableList.as_mutable(JSONB),
+        MutableList.as_mutable(JSONType),
         default=list,
     )  # [{role, content, ts}]
     is_resolved: Mapped[bool] = mapped_column(Boolean, default=False)

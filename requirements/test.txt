@@ -8,6 +8,8 @@ aio-pika==9.5.7
     # via -r requirements/base.in
 aiormq==6.9.4
     # via aio-pika
+aiosqlite==0.22.1
+    # via -r requirements/test.in
 alembic==1.18.5
     # via -r requirements/base.in
 amqp==5.3.1

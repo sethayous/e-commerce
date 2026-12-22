@@ -121,7 +121,7 @@ class CartService:
             else:
                 target_quantity = min(target_quantity, available)
                 new_item = CartItem(
-                    cart_id=user_cart.id,
+                    cart=user_cart,
                     variant_id=guest_item.variant_id,
                     quantity=target_quantity,
                     unit_price=self._effective_price(variant),
@@ -167,7 +167,7 @@ class CartService:
 
         return await self._carts.add_item(
             CartItem(
-                cart_id=cart.id,
+                cart=cart,
                 variant_id=variant.id,
                 quantity=payload.quantity,
                 unit_price=unit_price,

@@ -9,16 +9,17 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.database.session import Base
-from app.ml.recommenders.engine import EVENT_WEIGHTS, RecommendationEngine
-from app.models import BehaviorEvent, EventType, Product, User, UserRole
 from app.core.security.tokens import hash_password
+from app.ml.preprocessing import EVENT_WEIGHTS
+from app.ml.recommenders.engine import RecommendationEngine
+from app.models import BehaviorEvent, EventType, Product, User, UserRole
 
 TEST_DB_URL = "sqlite+aiosqlite:///:memory:"
 
@@ -128,13 +129,13 @@ class TestPopularityRecommendations:
             await _seed_event(db, user.id, product.id, EventType.PURCHASE)
 
         engine = RecommendationEngine(db, redis_client=None)
-        recs = await engine._popular_products(limit=5)
+        recs = await engine.recommend(user_id=None, limit=5)
 
         for rec in recs:
             assert "product_id" in rec
             assert "score" in rec
             assert "strategy" in rec
-            assert rec["strategy"] == "popular"
+            assert rec["strategy"].startswith("popular")
             assert isinstance(rec["score"], float)
 
     @pytest.mark.asyncio
@@ -151,15 +152,16 @@ class TestPopularityRecommendations:
         await _seed_event(db, user2.id, product_niche.id, EventType.PURCHASE)
 
         engine = RecommendationEngine(db, redis_client=None)
-        recs = await engine._popular_products(limit=10)
+        recs = await engine.recommend(user_id=None, limit=10)
 
         # Find scores for our products
         scores = {r["product_id"]: r["score"] for r in recs}
         pop_id = str(product_popular.id)
         niche_id = str(product_niche.id)
 
-        if pop_id in scores and niche_id in scores:
-            assert scores[pop_id] > scores[niche_id]
+        assert pop_id in scores
+        assert niche_id in scores
+        assert scores[pop_id] > scores[niche_id]
 
     @pytest.mark.asyncio
     async def test_limit_is_respected(self, db):
@@ -172,7 +174,7 @@ class TestPopularityRecommendations:
             await _seed_event(db, user.id, product.id, EventType.PURCHASE)
 
         engine = RecommendationEngine(db, redis_client=None)
-        recs = await engine._popular_products(limit=3)
+        recs = await engine.recommend(user_id=None, limit=3)
         assert len(recs) <= 3
 
 
@@ -243,37 +245,42 @@ class TestSimilarProducts:
 
 class TestCaching:
     @pytest.mark.asyncio
-    async def test_cache_hit_returns_cached_result(self, db):
-        """When Redis returns cached data, engine should use it without DB query."""
-        mock_redis = AsyncMock()
+    async def test_cache_hit_returns_cached_result(self):
+        """When Redis holds an active ranking, engine should parse and return it."""
         import json
 
-        cached_data = [{"product_id": str(uuid.uuid4()), "score": 5.0, "strategy": "popular"}]
-        mock_redis.get = AsyncMock(return_value=json.dumps(cached_data))
+        mock_redis = AsyncMock()
+        product_id = str(uuid.uuid4())
+        cached_data = [
+            {"product_id": product_id, "score": 5.0, "strategy": "popular"}
+        ]
+        mock_redis.get = AsyncMock(
+            side_effect=["v1", json.dumps(cached_data)]
+        )
 
-        engine = RecommendationEngine(db, redis_client=mock_redis)
-        result = await engine._cache_get("test_key")
+        engine = RecommendationEngine(db=None, redis_client=mock_redis)
+        result = await engine._read_redis_ranking("popular")
 
         assert result == cached_data
-        mock_redis.get.assert_called_once_with("test_key")
+        assert mock_redis.get.await_count == 2
 
     @pytest.mark.asyncio
-    async def test_cache_miss_returns_none(self, db):
+    async def test_cache_miss_returns_empty(self):
         mock_redis = AsyncMock()
         mock_redis.get = AsyncMock(return_value=None)
 
-        engine = RecommendationEngine(db, redis_client=mock_redis)
-        result = await engine._cache_get("missing_key")
+        engine = RecommendationEngine(db=None, redis_client=mock_redis)
+        result = await engine._read_redis_ranking("missing_key")
 
-        assert result is None
+        assert result == []
 
     @pytest.mark.asyncio
-    async def test_redis_failure_degrades_gracefully(self, db):
+    async def test_redis_failure_degrades_gracefully(self):
         """If Redis fails, engine should continue without caching."""
         mock_redis = AsyncMock()
         mock_redis.get = AsyncMock(side_effect=ConnectionError("Redis down"))
 
-        engine = RecommendationEngine(db, redis_client=mock_redis)
+        engine = RecommendationEngine(db=None, redis_client=mock_redis)
         # Should not raise
-        result = await engine._cache_get("any_key")
-        assert result is None
+        result = await engine._read_redis_ranking("any_key")
+        assert result == []

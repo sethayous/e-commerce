@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from app.core.database.session import Base
 from app.core.exceptions.http import ConflictException, UnauthorizedException
-from app.core.security.tokens import hash_password, verify_password
+from app.core.security.tokens import verify_password
 from app.models import User, UserRole
 from app.schemas import LoginRequest, RegisterRequest
 from app.services.auth_service import AuthService
@@ -71,14 +71,18 @@ def _reg_payload(**overrides) -> RegisterRequest:
 class TestRegistration:
     @pytest.mark.asyncio
     async def test_register_creates_user_and_returns_tokens(self, db):
-        """Happy path: new user gets back access + refresh tokens."""
+        """Happy path: registration persists the user and login issues tokens."""
         service = AuthService(db)
         payload = _reg_payload()
-        result = await service.register(payload)
+        user = await service.register(payload)
+        tokens = await service.login(
+            LoginRequest(email=payload.email, password=payload.password)
+        )
 
-        assert result.access_token, "access_token should not be empty"
-        assert result.refresh_token, "refresh_token should not be empty"
-        assert result.token_type == "bearer"
+        assert user.email == payload.email
+        assert tokens.access_token, "access_token should not be empty"
+        assert tokens.refresh_token, "refresh_token should not be empty"
+        assert tokens.token_type == "bearer"
 
     @pytest.mark.asyncio
     async def test_register_hashes_password(self, db):

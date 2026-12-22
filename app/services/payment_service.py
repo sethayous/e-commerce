@@ -379,7 +379,7 @@ class PayPalGateway(PaymentGateway):
         self._client_secret = _require_secret(
             settings.PAYPAL_CLIENT_SECRET, "PAYPAL_CLIENT_SECRET"
         )
-        self._base_url = settings.PAYPAL_API_BASE_URL
+        self._base_url = settings.EFFECTIVE_PAYPAL_API_BASE_URL
 
     async def _access_token(self, client: httpx.AsyncClient) -> str:
         try:

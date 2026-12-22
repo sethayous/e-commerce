@@ -5,10 +5,10 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Optional
 
 from sqlalchemy import UUID, Enum, ForeignKey, Index, Numeric, String, Text
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database.session import Base
+from app.core.database.types import JSONType
 from app.models.enums.order import OrderStatus
 from app.models.mixins.timestamp import TimestampMixin
 
@@ -58,7 +58,7 @@ class Order(TimestampMixin, Base):
     total_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
 
     # Shipping address snapshot (denormalized for immutability)
-    shipping_address: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    shipping_address: Mapped[dict] = mapped_column(JSONType, nullable=False)
     notes: Mapped[Optional[str]] = mapped_column(Text)
 
     user: Mapped["User"] = relationship(back_populates="orders")

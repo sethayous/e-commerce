@@ -14,11 +14,11 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
 )
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.mutable import MutableDict
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database.session import Base
+from app.core.database.types import JSONType
 from app.models.mixins.timestamp import TimestampMixin
 
 if TYPE_CHECKING:
@@ -63,7 +63,7 @@ class SavedPaymentMethod(TimestampMixin, Base):
     exp_year: Mapped[int] = mapped_column(SmallInteger, nullable=False)
     cardholder_name: Mapped[str | None] = mapped_column(String(255))
     billing_address: Mapped[dict[str, Any] | None] = mapped_column(
-        MutableDict.as_mutable(JSONB)
+        MutableDict.as_mutable(JSONType)
     )
     is_default: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
