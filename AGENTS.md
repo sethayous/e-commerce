@@ -4,9 +4,9 @@ Canonical guide for AI agents working in this repository. Read this before
 changing code, configuration, tests, or CI/CD. If you only need the condensed
 version, `CLAUDE.md` imports this file.
 
-> `README.md` (legacy UTF-16LE) and parts of `docs/ARCHITECTURE.md` contain
-> stale versions, filenames, and deployment sketches. Treat this file and the
-> actual code/config as the source of truth.
+> `README.md`, `docs/ARCHITECTURE.md`, and `docs/DEPLOYMENT.md` are maintained
+> in sync with the code. If documentation and code disagree, treat the actual
+> code/config as the source of truth and update the docs.
 
 ## Project overview
 
@@ -34,12 +34,12 @@ do not map 1:1 to ORM tables live in `app/api/contracts.py`.
 
 ### Canonical versions
 
-Use these (from requirements and CI/Dockerfiles), not the versions in the
-legacy README/architecture doc:
+Use these (from `.python-version`, requirements, and CI/Dockerfiles):
 
-- Python 3.13 in CI and Docker; FastAPI 0.139, Pydantic 2.13 /
-  pydantic-settings 2.11, SQLAlchemy 2.0 async (asyncpg runtime, psycopg sync
-  for Alembic), Alembic 1.18.5.
+- Python 3.13 in `.python-version`, CI, and Docker; requirements are compiled
+  with Python 3.13. FastAPI 0.139, Pydantic 2.13 / pydantic-settings 2.11,
+  SQLAlchemy 2.0 async (asyncpg runtime, psycopg sync for Alembic),
+  Alembic 1.18.5.
 - PostgreSQL 16, Redis 7, RabbitMQ 3.13 with Celery 5.5, Elasticsearch 8.13.
 - Next.js 16.2 (App Router, `output: "standalone"`), React 19, TypeScript 5.9,
   Tailwind CSS 4, Zustand, TanStack Query, Vitest 4 + jsdom, ESLint 9.
@@ -59,8 +59,11 @@ legacy README/architecture doc:
 | `app/core/database/types.py` | `JSONType` = `JSON().with_variant(JSONB(), "postgresql")` for SQLite-compatible tests |
 | `app/tests/conftest.py` | Test environment defaults (no external services required) |
 | `pytest.ini` | `testpaths = app/tests`, `asyncio_mode = auto` |
+| `.python-version` | Pins Python 3.13 for local tooling |
+| `requirements/*.in` / `requirements/*.txt` | Tracked dependency source lists and pip-compile outputs (compiled with Python 3.13) |
 | `scripts/verify_backend.py` | Verifies ORM mappings, unique OpenAPI operation IDs, and no heavyweight ML imports in the API |
 | `alembic/env.py` | Uses `settings.SYNC_DATABASE_URL` and `Base.metadata` |
+| `docs/ARCHITECTURE.md` | Current architecture, data model, frontend, ML, and delivery guide |
 | `frontend/next.config.ts` | Standalone output and `/api/*`, `/static/*` rewrites |
 | `frontend/src/lib/api/client.ts` | Shared browser/server HTTP client and auth token handling |
 | `frontend/AGENTS.md` | Mandatory Next.js 16 agent rule: read relevant docs in `frontend/node_modules/next/dist/docs/` before frontend changes |
@@ -143,8 +146,10 @@ pytest --cov=app --cov-report=term-missing
 `pytest` uses in-memory SQLite and does not need Docker, PostgreSQL, Redis,
 RabbitMQ, Elasticsearch, or Stripe. Run a single file with
 `pytest app/tests/unit/test_cart_service.py -v`. `requirements/*.in` are the
-source lists and `requirements/*.txt` are the pinned/compiled install files;
-update both consistently when changing dependencies.
+tracked source lists and `requirements/*.txt` are the pinned/compiled install
+files generated with Python 3.13 (`pip-compile --no-strip-extras`); update both
+consistently when changing dependencies (pin inputs in `.in` and regenerate all
+affected `.txt` files).
 
 Alembic (run inside the API container so env and DB wiring are correct):
 

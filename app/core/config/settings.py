@@ -76,7 +76,7 @@ class Settings(BaseSettings):
     POSTGRES_HOST: str = "localhost"
     POSTGRES_PORT: int = Field(default=5432, ge=1, le=65535)
     POSTGRES_DB: str = "ecommerce"
-    POSTGRES_USER: str = "ecom"
+    POSTGRES_USER: str = "ecommerce"
     POSTGRES_PASSWORD: SecretStr
     DB_POOL_SIZE: int = Field(default=10, ge=1)
     DB_MAX_OVERFLOW: int = Field(default=20, ge=0)

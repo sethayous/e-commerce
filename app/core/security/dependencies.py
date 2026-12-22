@@ -54,31 +54,6 @@ async def get_current_user(
     return user
 
 
-# async def get_current_user(
-#     request: Request,
-#     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
-#     db: AsyncSession = Depends(get_db),
-# ):
-#     # ✅ Allow CORS preflight
-#     if request.method == "OPTIONS":
-#         return None
-
-#     if not credentials:
-#         raise UnauthorizedException("Authentication required")
-
-#     payload = decode_token(credentials.credentials, expected_type=TokenType.ACCESS)
-
-#     repo = UserRepository(db)
-#     user = await repo.get_by_id(payload.user_id)
-
-#     if not user:
-#         raise UnauthorizedException("User not found")
-#     if not user.is_active:
-#         raise UnauthorizedException("Account is disabled")
-
-#     return user
-
-
 def require_roles(*roles: UserRole):
     """
     Dependency factory that enforces role-based access control.
