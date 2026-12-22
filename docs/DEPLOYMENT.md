@@ -37,8 +37,11 @@ and skips the deploy job with a notice.
 
 - **Caddy** is the only public service (ports 80 and 443, automatic HTTPS when
   `SITE_ADDRESS` is a real domain). It proxies `/health`, `/health/*`, `/docs`,
-  `/docs/*`, `/redoc`, `/openapi.json`, and `/static/*` to the API, and sends
-  everything else — including `/api/*` — to the frontend.
+  `/docs/*`, `/redoc`, `/openapi.json`, `/static/*`, and `/api/v1`, `/api/v1/*`
+  directly to the API. Browser requests to `/api/*` (for example
+  `/api/products`) and all other paths go to the frontend. Canonical
+  `/api/v1/*` URLs are therefore public and usable for payment webhooks and
+  external API clients.
 - **Frontend** runs the Next.js standalone server with
   `NEXT_PUBLIC_API_URL=/api` baked into the image and runtime
   `API_URL=http://api:8000/api/v1`. Next.js rewrites `/api/*` to
@@ -56,6 +59,119 @@ and skips the deploy job with a notice.
 - `scripts/init_db.sql` (PostgreSQL extensions `pg_trgm` and `unaccent`) is
   mounted into the Postgres entrypoint and runs only when the Postgres data
   volume is first initialized.
+
+## Temporary testing without a server
+
+You can exercise the production stack before renting or provisioning a server.
+The full Compose stack needs PostgreSQL, Redis, RabbitMQ, Elasticsearch, Celery
+worker/beat, and the ML worker, so free application PaaS tiers (single web
+service + managed database) are not a good fit.
+
+### Option A: Local production stack + free Cloudflare Quick Tunnel
+
+Runs the same production Compose stack and images on your computer and exposes
+it through a temporary `https://<random>.trycloudflare.com` URL. Your computer
+must stay on while testing, and the URL changes each time the tunnel restarts.
+This validates the production images, Caddy routing, HTTPS, API rewrites, and
+payments redirects, but not the GitHub SSH deployment job.
+
+1. Build the five production images locally from the repository root (or use
+   the GHCR images published by CD after logging in with a `read:packages` PAT):
+
+   ```bash
+   docker build -f docker/Dockerfile.api -t local/phsarkhmer-api:prodtest .
+   docker build -f docker/Dockerfile.worker -t local/phsarkhmer-worker:prodtest .
+   docker build -f docker/Dockerfile.beat -t local/phsarkhmer-beat:prodtest .
+   docker build -f docker/Dockerfile.ml -t local/phsarkhmer-ml-worker:prodtest .
+   docker build -f docker/Dockerfile.frontend --target production -t local/phsarkhmer-frontend:prodtest .
+   ```
+
+2. Create a temporary stack directory containing the deployment layout:
+
+   ```bash
+   mkdir -p /tmp/phsarkhmer-prod/docker /tmp/phsarkhmer-prod/scripts
+   cp docker-compose.prod.yml /tmp/phsarkhmer-prod/
+   cp docker/Caddyfile /tmp/phsarkhmer-prod/docker/
+   cp scripts/init_db.sql /tmp/phsarkhmer-prod/scripts/
+   cp .env.production.example /tmp/phsarkhmer-prod/.env
+   ```
+
+   On Windows, use any temporary folder (for example under `%TEMP%`) with the
+   same files.
+
+3. Edit `.env` in that directory:
+
+   - Replace all secrets/passwords and `SITE_ADDRESS=:80` (plain HTTP locally;
+     Cloudflare terminates HTTPS at its edge).
+   - Set `IMAGE_PREFIX=local/phsarkhmer` and `IMAGE_TAG=prodtest`.
+
+4. Start the stack and confirm the local health endpoint works:
+
+   ```bash
+   cd /tmp/phsarkhmer-prod
+   docker compose --env-file .env -f docker-compose.prod.yml up -d
+   curl -fsS http://localhost/health/ready
+   ```
+
+5. Install `cloudflared` and start a Quick Tunnel to Caddy:
+
+   ```bash
+   cloudflared tunnel --url http://localhost:80
+   ```
+
+   Copy the generated `https://<random>.trycloudflare.com` URL. Add its hostname
+   (without `https://`) to `ALLOWED_HOSTS`, and set `BACKEND_CORS_ORIGINS`,
+   `FRONTEND_URL`, and `BACKEND_URL` to that URL, for example:
+
+   ```env
+   FRONTEND_URL=https://random-words-1234.trycloudflare.com
+   BACKEND_URL=https://random-words-1234.trycloudflare.com
+   BACKEND_CORS_ORIGINS='["https://random-words-1234.trycloudflare.com"]'
+   ALLOWED_HOSTS='["localhost","127.0.0.1","api","random-words-1234.trycloudflare.com"]'
+   ```
+
+   Recreate the API so it picks up the new env values, then test through the
+   public URL:
+
+   ```bash
+   docker compose --env-file .env -f docker-compose.prod.yml up -d api
+   curl -fsS https://random-words-1234.trycloudflare.com/health/ready
+   curl -fsS https://random-words-1234.trycloudflare.com/
+   curl -fsS https://random-words-1234.trycloudflare.com/api/v1/categories
+   curl -fsS https://random-words-1234.trycloudflare.com/api/categories
+   ```
+
+   For Stripe webhooks on localhost, `stripe listen --forward-to
+   http://localhost/api/v1/payments/webhooks/stripe` works without a public
+   URL. ABA PayWay and other provider callbacks need the tunnel URL (or a named
+   Cloudflare Tunnel on your own domain for a stable URL).
+
+6. Stop and remove the test stack when finished:
+
+   ```bash
+   docker compose --env-file .env -f docker-compose.prod.yml down -v --remove-orphans
+   ```
+
+### Option B: Disposable cloud VM (tests the real CD pipeline)
+
+To validate the actual GitHub Actions → SSH → GHCR deployment path, use a
+temporary x86_64 Ubuntu VM with at least 4 GB RAM and 2 vCPUs:
+
+- Free/credit options: GitHub Student Developer Pack credits (DigitalOcean,
+  Azure, etc.) or Oracle Cloud Always Free. Oracle's Always Free Ampere A1 VM
+  is ARM64; CD currently publishes `linux/amd64` images only, so use an x86_64
+  VM or add multi-arch builds to CD first.
+- Hourly options: DigitalOcean, Hetzner, Vultr, or similar 4 GB droplets;
+  destroy the server after testing so you pay only for the hours used.
+
+Then follow sections 1–3 below: install Docker Engine + Compose, open ports
+22/80/443, create `/opt/phsarkhmer/.env` (`chmod 600`), and configure the
+`DEPLOY_HOST`, `DEPLOY_USER`, and `DEPLOY_SSH_KEY` GitHub secrets (plus
+`PRODUCTION_URL` if you want the automatic smoke test). If you do not have a
+domain, either use `SITE_ADDRESS=:80` for plain-HTTP testing or point Caddy at
+a wildcard-DNS hostname such as `<public-ip>.sslip.io` for automatic HTTPS and
+add it to `ALLOWED_HOSTS`/`BACKEND_CORS_ORIGINS`. Trigger **CD** manually (or
+merge to `main`), run the checks, then delete the VM and revoke the deploy key.
 
 ## 1. Server prerequisites
 
@@ -126,7 +242,9 @@ Required changes:
 - Backend payment keys and webhook secrets (`STRIPE_SECRET_KEY`,
   `STRIPE_WEBHOOK_SECRET`, `PAYPAL_CLIENT_SECRET`, `ABA_PAYWAY_API_KEY`, etc.)
   belong only in this `.env`. Configure provider webhook URLs using your public
-  domain and the `/api/v1/...` paths.
+  domain and the canonical `/api/v1/...` paths, for example
+  `https://shop.example.com/api/v1/payments/webhooks/stripe` and
+  `https://shop.example.com/api/v1/payments/webhooks/aba-payway`.
 - `SMTP_*` and Firebase settings if you use email or push notifications.
 - `IMAGE_PREFIX` defaults to `ghcr.io/sethayous/e-commerce`; CD overrides it
   together with `IMAGE_TAG` on every deployment. `IMAGE_TAG=latest` allows a
@@ -208,6 +326,7 @@ Public checks:
 ```bash
 curl -fsS https://shop.example.com/health/ready
 curl -fsS https://shop.example.com/
+curl -fsS https://shop.example.com/api/v1/categories
 curl -fsS https://shop.example.com/api/categories
 ```
 
@@ -249,5 +368,6 @@ Notes:
 | Caddy cannot issue a certificate | Verify DNS points at the server, ports 80/443 are reachable, and `SITE_ADDRESS` is the real domain |
 | API container restarts | `docker compose ... logs api`; check `SECRET_KEY` is not a placeholder, passwords match their data services, and migrations succeeded |
 | Frontend is up but `/api/...` returns 404 | Confirm Caddy routes `/api/*` to `frontend:3000` and the frontend runs with `API_URL=http://api:8000/api/v1` |
+| External webhooks / `/api/v1/...` return 404 | Confirm Caddy routes `/api/v1` and `/api/v1/*` directly to `api:8000`; browser calls use `/api/*` through Next.js rewrites |
 | GHCR pull denied | Package visibility/PAT for manual pulls, or confirm the deploy job completed its GHCR login step |
 | Deploy health check fails | The script prints recent API/frontend logs and attempts rollback to the previous API image tag |

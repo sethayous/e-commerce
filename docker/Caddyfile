@@ -7,8 +7,9 @@
 {$SITE_ADDRESS::80} {
 	encode zstd gzip
 
-	# FastAPI serves health probes, uploaded/static assets, and API docs.
-	@api_direct path /health /health/* /docs /docs/* /redoc /openapi.json /static/*
+	# FastAPI serves health probes, uploaded/static assets, API docs, and the
+	# canonical /api/v1/* routes (external clients and payment webhooks).
+	@api_direct path /health /health/* /docs /docs/* /redoc /openapi.json /static/* /api/v1 /api/v1/*
 	handle @api_direct {
 		reverse_proxy api:8000
 	}
