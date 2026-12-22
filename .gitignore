@@ -5,7 +5,10 @@
 # ── Environment / Secrets ─────────────────────────────────────────────────────
 .env
 .env.local
+.env.production
+.env.production.local
 !.env.example
+!.env.production.example
 *.key
 *.pem
 *.p12

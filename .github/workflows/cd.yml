@@ -1,0 +1,307 @@
+﻿name: CD
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Git ref (branch, tag, or full commit SHA) to deploy; CI must already be green"
+        required: false
+        default: main
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cd-production
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Prepare deployment
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main')
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      sha: ${{ steps.meta.outputs.sha }}
+      image_prefix: ${{ steps.meta.outputs.image_prefix }}
+      deploy_enabled: ${{ steps.deploy_config.outputs.enabled }}
+    steps:
+      - name: Checkout target revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.event.workflow_run.head_sha }}
+          persist-credentials: false
+
+      - name: Resolve commit and GHCR image prefix
+        id: meta
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse HEAD)"
+          image_prefix="ghcr.io/${GITHUB_REPOSITORY_OWNER}/${GITHUB_REPOSITORY#*/}"
+          image_prefix="${image_prefix,,}"
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+          echo "image_prefix=${image_prefix}" >> "$GITHUB_OUTPUT"
+          echo "Target commit: ${sha} (${GITHUB_REF_NAME})"
+          echo "Image prefix: ${image_prefix}"
+
+      - name: Verify CI is green for manual deployments
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_SHA: ${{ steps.meta.outputs.sha }}
+        run: |
+          set -euo pipefail
+          run_info="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${TARGET_SHA}&per_page=1" \
+            --jq '.workflow_runs[0] | "\(.status) \(.conclusion)"')"
+          if [ "${run_info}" != "completed success" ]; then
+            echo "Latest CI run for ${TARGET_SHA} is '${run_info:-missing}'; refusing manual deployment." >&2
+            exit 1
+          fi
+          echo "Latest CI run passed for ${TARGET_SHA}"
+
+      - name: Detect SSH deployment configuration
+        id: deploy_config
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -n "${DEPLOY_HOST}" ] && [ -n "${DEPLOY_USER}" ] && [ -n "${DEPLOY_SSH_KEY}" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=SSH deployment skipped::Images will be published to GHCR. Add DEPLOY_HOST, DEPLOY_USER, and DEPLOY_SSH_KEY secrets to enable automatic deployment."
+          fi
+
+  build:
+    name: Build ${{ matrix.image }}
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: api
+            context: .
+            file: docker/Dockerfile.api
+          - image: worker
+            context: .
+            file: docker/Dockerfile.worker
+          - image: beat
+            context: .
+            file: docker/Dockerfile.beat
+          - image: ml-worker
+            context: .
+            file: docker/Dockerfile.ml
+          - image: frontend
+            context: frontend
+            file: docker/Dockerfile.frontend
+    steps:
+      - name: Checkout target revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute image tags
+        id: tags
+        env:
+          IMAGE_PREFIX: ${{ needs.prepare.outputs.image_prefix }}
+          IMAGE_TAG: ${{ needs.prepare.outputs.sha }}
+          PUSH_LATEST: ${{ github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && github.ref_name == 'main') }}
+        run: |
+          set -euo pipefail
+          image="${IMAGE_PREFIX}-${{ matrix.image }}"
+          {
+            echo "tags<<EOF"
+            echo "${image}:${IMAGE_TAG}"
+            if [ "${PUSH_LATEST}" = "true" ]; then
+              echo "${image}:latest"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build and push backend image
+        if: matrix.image != 'frontend'
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ needs.prepare.outputs.sha }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+
+      - name: Build and push frontend image
+        if: matrix.image == 'frontend'
+        uses: docker/build-push-action@v6
+        with:
+          context: frontend
+          file: docker/Dockerfile.frontend
+          target: production
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          build-args: |
+            NEXT_PUBLIC_API_URL=/api
+            API_URL=http://api:8000/api/v1
+            NEXT_PUBLIC_APP_NAME=PhsarKhmer Smart E-Commerce
+            NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=${{ vars.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY }}
+            NEXT_PUBLIC_PAYPAL_CLIENT_ID=${{ vars.NEXT_PUBLIC_PAYPAL_CLIENT_ID }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ needs.prepare.outputs.sha }}
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
+
+  deploy:
+    name: Deploy production
+    needs: [prepare, build]
+    if: needs.prepare.outputs.deploy_enabled == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: production
+    permissions:
+      contents: read
+      packages: read
+    env:
+      IMAGE_PREFIX: ${{ needs.prepare.outputs.image_prefix }}
+      IMAGE_TAG: ${{ needs.prepare.outputs.sha }}
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || '22' }}
+      DEPLOY_PATH: ${{ secrets.DEPLOY_PATH || '/opt/phsarkhmer' }}
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+      GHCR_USERNAME: ${{ github.actor }}
+      GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout deployment files
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+
+      - name: Configure SSH
+        run: |
+          set -euo pipefail
+          if [[ ! "${DEPLOY_HOST}" =~ ^[A-Za-z0-9.:-]+$ ]]; then
+            echo "Invalid DEPLOY_HOST" >&2
+            exit 1
+          fi
+          if [[ ! "${DEPLOY_USER}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "Invalid DEPLOY_USER" >&2
+            exit 1
+          fi
+          if [[ ! "${DEPLOY_PORT}" =~ ^[0-9]+$ ]]; then
+            echo "Invalid DEPLOY_PORT" >&2
+            exit 1
+          fi
+          if [[ ! "${DEPLOY_PATH}" =~ ^/[A-Za-z0-9._/-]+$ ]]; then
+            echo "Invalid DEPLOY_PATH (must be an absolute path without spaces)" >&2
+            exit 1
+          fi
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s\n' "${DEPLOY_SSH_KEY}" | tr -d '\r' > "$HOME/.ssh/deploy_key"
+          chmod 600 "$HOME/.ssh/deploy_key"
+          if [ -n "${DEPLOY_KNOWN_HOSTS}" ]; then
+            printf '%s\n' "${DEPLOY_KNOWN_HOSTS}" > "$HOME/.ssh/known_hosts"
+          else
+            ssh-keyscan -p "${DEPLOY_PORT}" -H "${DEPLOY_HOST}" > "$HOME/.ssh/known_hosts"
+          fi
+          chmod 600 "$HOME/.ssh/known_hosts"
+          cat > "$HOME/.ssh/config" <<EOF
+          Host deploy-target
+            HostName ${DEPLOY_HOST}
+            User ${DEPLOY_USER}
+            Port ${DEPLOY_PORT}
+            IdentityFile $HOME/.ssh/deploy_key
+            IdentitiesOnly yes
+            UserKnownHostsFile $HOME/.ssh/known_hosts
+            StrictHostKeyChecking yes
+            ServerAliveInterval 30
+          EOF
+          chmod 600 "$HOME/.ssh/config"
+
+      - name: Upload production stack files
+        run: |
+          set -euo pipefail
+          ssh deploy-target bash -s -- "${DEPLOY_PATH}" <<'REMOTE'
+          set -eu
+          deploy_path="$1"
+          mkdir -p "${deploy_path}/docker" "${deploy_path}/scripts"
+          REMOTE
+          scp docker-compose.prod.yml "deploy-target:${DEPLOY_PATH}/docker-compose.prod.yml"
+          scp docker/Caddyfile "deploy-target:${DEPLOY_PATH}/docker/Caddyfile"
+          scp scripts/deploy_remote.sh "deploy-target:${DEPLOY_PATH}/scripts/deploy_remote.sh"
+          scp scripts/init_db.sql "deploy-target:${DEPLOY_PATH}/scripts/init_db.sql"
+
+      - name: Log in remote host to GHCR
+        run: |
+          set -euo pipefail
+          if [[ ! "${GHCR_USERNAME}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "Invalid GHCR username" >&2
+            exit 1
+          fi
+          printf '%s' "${GHCR_TOKEN}" | ssh deploy-target docker login ghcr.io -u "${GHCR_USERNAME}" --password-stdin
+
+      - name: Deploy production stack
+        run: |
+          set -euo pipefail
+          ssh deploy-target bash -s -- "${DEPLOY_PATH}" "${IMAGE_PREFIX}" "${IMAGE_TAG}" <<'REMOTE'
+          set -eu
+          deploy_path="$1"
+          image_prefix="$2"
+          image_tag="$3"
+          cd "${deploy_path}"
+          if [ ! -f .env ]; then
+            echo "Missing ${deploy_path}/.env. Copy .env.production.example to .env and fill it in." >&2
+            exit 1
+          fi
+          chmod 600 .env
+          IMAGE_PREFIX="${image_prefix}" IMAGE_TAG="${image_tag}" bash scripts/deploy_remote.sh
+          REMOTE
+
+      - name: Verify public endpoint
+        if: vars.PRODUCTION_URL != ''
+        env:
+          PRODUCTION_URL: ${{ vars.PRODUCTION_URL }}
+        run: |
+          set -euo pipefail
+          base="${PRODUCTION_URL%/}"
+          curl -fsS --retry 12 --retry-delay 5 --retry-all-errors "${base}/health/ready" >/dev/null
+          curl -fsS --retry 6 --retry-delay 5 --retry-all-errors "${base}/" >/dev/null
+          curl -fsS --retry 6 --retry-delay 5 --retry-all-errors "${base}/api/categories" >/dev/null
+          echo "Public smoke test passed: ${base}"
+
+      - name: Log out remote host from GHCR
+        if: always()
+        run: ssh deploy-target "docker logout ghcr.io >/dev/null 2>&1 || true" || true
