@@ -137,8 +137,13 @@ class Settings(BaseSettings):
     PAYPAL_CLIENT_ID: str = ""
     PAYPAL_CLIENT_SECRET: SecretStr = SecretStr("")
     PAYPAL_MODE: Literal["sandbox", "live"] = "sandbox"
+    # Optional override; blank derives the mode-specific PayPal API host.
+    PAYPAL_API_BASE_URL: str = ""
     ABA_PAYWAY_API_KEY: SecretStr = SecretStr("")
     ABA_PAYWAY_MERCHANT_ID: str = ""
+    ABA_PAYWAY_MODE: Literal["sandbox", "live"] = "sandbox"
+    # Optional override; blank derives the mode-specific ABA PayWay host.
+    ABA_PAYWAY_BASE_URL: str = ""
 
     # Mobile push notifications / Firebase Cloud Messaging
     FCM_ENABLED: bool = False
@@ -186,6 +191,22 @@ class Settings(BaseSettings):
     @property
     def EFFECTIVE_CELERY_RESULT_BACKEND(self) -> str:
         return self.CELERY_RESULT_BACKEND or self.REDIS_URL.rsplit("/", 1)[0] + "/1"
+
+    @property
+    def EFFECTIVE_PAYPAL_API_BASE_URL(self) -> str:
+        if self.PAYPAL_API_BASE_URL.strip():
+            return self.PAYPAL_API_BASE_URL.strip().rstrip("/")
+        if self.PAYPAL_MODE == "live":
+            return "https://api-m.paypal.com"
+        return "https://api-m.sandbox.paypal.com"
+
+    @property
+    def EFFECTIVE_ABA_PAYWAY_BASE_URL(self) -> str:
+        if self.ABA_PAYWAY_BASE_URL.strip():
+            return self.ABA_PAYWAY_BASE_URL.strip().rstrip("/")
+        if self.ABA_PAYWAY_MODE == "live":
+            return "https://checkout.payway.com.kh"
+        return "https://checkout-sandbox.payway.com.kh"
 
     @property
     def CORS_ORIGINS(self) -> list[str]:

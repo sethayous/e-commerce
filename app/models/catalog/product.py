@@ -15,11 +15,11 @@ from sqlalchemy import (
     String,
     Text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.mutable import MutableDict
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database.session import Base
+from app.core.database.types import JSONType
 from app.models.mixins.timestamp import TimestampMixin
 
 if TYPE_CHECKING:
@@ -91,7 +91,7 @@ class Product(TimestampMixin, Base):
     meta_title: Mapped[Optional[str]] = mapped_column(String(255))
     meta_description: Mapped[Optional[str]] = mapped_column(String(500))
     attributes: Mapped[Optional[dict]] = mapped_column(
-        MutableDict.as_mutable(JSONB)
+        MutableDict.as_mutable(JSONType)
     )  # flexible product attributes
     average_rating: Mapped[Decimal] = mapped_column(
         Numeric(3, 2), default=Decimal("0.00")

@@ -7,15 +7,15 @@ from decimal import Decimal
 
 import pytest
 import pytest_asyncio
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.database.session import Base
 from app.core.exceptions.http import ConflictException, ValidationException
 from app.core.security.tokens import hash_password
 from app.models import (
     Category,
-    Inventory,
     Order,
+    OrderFulfillment,
     OrderItem,
     OrderStatus,
     Product,
@@ -76,7 +76,7 @@ async def _product(db, vendor_id) -> Product:
     return p
 
 
-async def _delivered_order(db, user_id, product_id) -> Order:
+async def _delivered_order(db, user_id, vendor_id, product_id) -> Order:
     order = Order(
         order_number=f"EC-{uuid.uuid4().hex[:10]}",
         user_id=user_id,
@@ -87,10 +87,25 @@ async def _delivered_order(db, user_id, product_id) -> Order:
     )
     db.add(order)
     await db.flush()
+    fulfillment = OrderFulfillment(
+        order_id=order.id,
+        vendor_id=vendor_id,
+        status=OrderStatus.DELIVERED,
+        subtotal=Decimal("29.99"),
+        total_amount=Decimal("29.99"),
+    )
+    db.add(fulfillment)
+    await db.flush()
     item = OrderItem(
-        order_id=order.id, product_id=product_id,
-        product_name="Prod", sku="SKU-001",
-        quantity=1, unit_price=Decimal("29.99"), total_price=Decimal("29.99"),
+        order_id=order.id,
+        vendor_id=vendor_id,
+        fulfillment_id=fulfillment.id,
+        product_id=product_id,
+        product_name="Prod",
+        sku="SKU-001",
+        quantity=1,
+        unit_price=Decimal("29.99"),
+        total_price=Decimal("29.99"),
     )
     db.add(item)
     await db.flush()
@@ -138,7 +153,7 @@ class TestReviewSubmission:
         vendor = await _user(db, UserRole.VENDOR)
         customer = await _user(db)
         product = await _product(db, vendor.id)
-        await _delivered_order(db, customer.id, product.id)
+        await _delivered_order(db, customer.id, vendor.id, product.id)
 
         service = ReviewService(db)
         review = await service.submit_review(customer.id, product.id, rating=5)

@@ -5,11 +5,11 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Optional
 
 from sqlalchemy import UUID, Boolean, ForeignKey, Numeric, String
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.mutable import MutableDict
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database.session import Base
+from app.core.database.types import JSONType
 from app.models.mixins.timestamp import TimestampMixin
 
 if TYPE_CHECKING:
@@ -41,7 +41,7 @@ class ProductVariant(TimestampMixin, Base):
         Numeric(12, 2), default=Decimal("0.00")
     )
     attributes: Mapped[Optional[dict]] = mapped_column(
-        MutableDict.as_mutable(JSONB)
+        MutableDict.as_mutable(JSONType)
     )  # {"color": "Red", "size": "XL"}
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 

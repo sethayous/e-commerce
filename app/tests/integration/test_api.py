@@ -64,7 +64,7 @@ async def client(db: AsyncSession) -> AsyncClient:
 
     app.dependency_overrides[get_db] = _override_db
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+    async with AsyncClient(transport=transport, base_url="http://testserver") as ac:
         yield ac
 
 
@@ -121,10 +121,11 @@ async def _login(client, email, password="Pass1234") -> dict:
 class TestAuthEndpoints:
     @pytest.mark.asyncio
     async def test_register_endpoint(self, client):
+        email = f"new_{uuid.uuid4().hex[:6]}@test.com"
         r = await client.post(
             "/api/v1/auth/register",
             json={
-                "email": f"new_{uuid.uuid4().hex[:6]}@test.com",
+                "email": email,
                 "username": uuid.uuid4().hex[:10],
                 "password": "SecurePass1",
                 "full_name": "New User",
@@ -132,8 +133,9 @@ class TestAuthEndpoints:
         )
         assert r.status_code == 201, r.text
         body = r.json()
-        assert "access_token" in body
-        assert body["token_type"] == "bearer"
+        assert body["email"] == email
+        assert "id" in body
+        assert "hashed_password" not in body
 
     @pytest.mark.asyncio
     async def test_login_endpoint(self, client, db):
@@ -180,25 +182,25 @@ class TestAuthEndpoints:
 class TestProductsEndpoints:
     @pytest.mark.asyncio
     async def test_list_products_returns_200(self, client):
-        r = await client.get("/api/v1/products/")
+        r = await client.get("/api/v1/products")
         assert r.status_code == 200
         assert "items" in r.json()
 
     @pytest.mark.asyncio
     async def test_list_products_pagination(self, client):
-        r = await client.get("/api/v1/products/?page=1&page_size=5")
+        r = await client.get("/api/v1/products?page=1&page_size=5")
         body = r.json()
         assert r.status_code == 200
         assert "page" in body and "page_size" in body
 
     @pytest.mark.asyncio
     async def test_get_product_not_found(self, client):
-        r = await client.get("/api/v1/products/nonexistent-slug-xyz")
+        r = await client.get("/api/v1/products/slug/nonexistent-slug-xyz")
         assert r.status_code == 404
 
     @pytest.mark.asyncio
     async def test_create_product_requires_auth(self, client):
-        r = await client.post("/api/v1/products/", json={})
+        r = await client.post("/api/v1/products", json={})
         assert r.status_code == 401
 
     @pytest.mark.asyncio
@@ -212,7 +214,7 @@ class TestProductsEndpoints:
 
         tokens = await _login(client, vendor.email)
         r = await client.post(
-            "/api/v1/products/",
+            "/api/v1/products",
             headers={"Authorization": f"Bearer {tokens['access_token']}"},
             json={
                 "category_id": str(cat.id),

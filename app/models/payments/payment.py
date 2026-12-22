@@ -5,11 +5,11 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Optional
 
 from sqlalchemy import UUID, Enum, ForeignKey, Numeric, String
-from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.mutable import MutableDict
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database.session import Base
+from app.core.database.types import JSONType
 from app.models.enums.payment import PaymentProvider, PaymentStatus
 from app.models.mixins.timestamp import TimestampMixin
 
@@ -45,7 +45,7 @@ class Payment(TimestampMixin, Base):
         Numeric(12, 2), default=Decimal("0.00")
     )
     gateway_data: Mapped[Optional[dict]] = mapped_column(
-        MutableDict.as_mutable(JSONB)
+        MutableDict.as_mutable(JSONType)
     )  # gateway-specific data
 
     order: Mapped["Order"] = relationship(back_populates="payment")

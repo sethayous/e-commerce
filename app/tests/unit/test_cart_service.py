@@ -19,7 +19,17 @@ from sqlalchemy import select
 from app.core.database.session import Base
 from app.core.exceptions.http import ValidationException
 from app.core.security.tokens import hash_password
-from app.models import Cart, CartItem, Category, Coupon, Inventory, Product, User, UserRole
+from app.models import (
+    Cart,
+    CartItem,
+    Category,
+    Coupon,
+    Inventory,
+    Product,
+    ProductVariant,
+    User,
+    UserRole,
+)
 from app.schemas import CartItemRequest
 from app.services.cart_service import CartService, CouponService
 
@@ -53,22 +63,41 @@ async def _make_user(db, role=UserRole.CUSTOMER) -> User:
         full_name="Test",
         role=role,
     )
-    db.add(u); await db.flush(); return u
+    db.add(u)
+    await db.flush()
+    return u
 
 
-async def _make_product(db, vendor_id, price=Decimal("20.00"), stock=100) -> Product:
+async def _make_product(
+    db, vendor_id, price=Decimal("20.00"), stock=100
+) -> ProductVariant:
     cat = Category(name=f"C_{uuid.uuid4().hex[:4]}", slug=uuid.uuid4().hex[:8])
-    db.add(cat); await db.flush()
+    db.add(cat)
+    await db.flush()
     p = Product(
-        vendor_id=vendor_id, category_id=cat.id,
+        vendor_id=vendor_id,
+        category_id=cat.id,
         name=f"Prod_{uuid.uuid4().hex[:6]}",
-        slug=uuid.uuid4().hex[:12], sku=uuid.uuid4().hex[:8],
-        base_price=price, is_active=True,
+        slug=uuid.uuid4().hex[:12],
+        sku=f"SKU-{uuid.uuid4().hex[:10]}",
+        base_price=price,
+        is_active=True,
     )
-    db.add(p); await db.flush()
-    inv = Inventory(product_id=p.id, quantity_available=stock)
-    db.add(inv); await db.flush()
-    return p
+    db.add(p)
+    await db.flush()
+    variant = ProductVariant(
+        product_id=p.id,
+        name="Default",
+        sku=f"SKU-{uuid.uuid4().hex[:10]}",
+        price_modifier=Decimal("0.00"),
+        is_active=True,
+    )
+    db.add(variant)
+    await db.flush()
+    inv = Inventory(variant_id=variant.id, quantity_on_hand=stock)
+    db.add(inv)
+    await db.flush()
+    return variant
 
 
 async def _make_coupon(db, code="TEST10", discount_type="percentage",
@@ -77,7 +106,9 @@ async def _make_coupon(db, code="TEST10", discount_type="percentage",
         code=code, discount_type=discount_type, discount_value=value,
         minimum_order_amount=min_order, is_active=True,
     )
-    db.add(c); await db.flush(); return c
+    db.add(c)
+    await db.flush()
+    return c
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -105,14 +136,16 @@ class TestCartService:
 
     @pytest.mark.asyncio
     async def test_add_item_to_cart(self, db):
-        """Adding a product creates a CartItem with correct quantity and price."""
+        """Adding a variant creates a CartItem with correct quantity and price."""
         vendor = await _make_user(db, UserRole.VENDOR)
-        user   = await _make_user(db)
-        product = await _make_product(db, vendor.id, price=Decimal("29.99"))
+        user = await _make_user(db)
+        variant = await _make_product(db, vendor.id, price=Decimal("29.99"))
 
         service = CartService(db)
         cart = await service.get_or_create_cart(user_id=user.id)
-        await service.add_item(cart.id, CartItemRequest(product_id=product.id, quantity=2))
+        await service.add_item(
+            user.id, CartItemRequest(variant_id=variant.id, quantity=2)
+        )
 
         result = await db.execute(select(CartItem).where(CartItem.cart_id == cart.id))
         items = result.scalars().all()
@@ -122,15 +155,19 @@ class TestCartService:
 
     @pytest.mark.asyncio
     async def test_add_same_product_increases_quantity(self, db):
-        """Adding the same product twice should increment quantity, not create two rows."""
+        """Adding the same variant twice should increment quantity, not create two rows."""
         vendor = await _make_user(db, UserRole.VENDOR)
-        user   = await _make_user(db)
-        product = await _make_product(db, vendor.id)
+        user = await _make_user(db)
+        variant = await _make_product(db, vendor.id)
 
         service = CartService(db)
         cart = await service.get_or_create_cart(user_id=user.id)
-        await service.add_item(cart.id, CartItemRequest(product_id=product.id, quantity=1))
-        await service.add_item(cart.id, CartItemRequest(product_id=product.id, quantity=3))
+        await service.add_item(
+            user.id, CartItemRequest(variant_id=variant.id, quantity=1)
+        )
+        await service.add_item(
+            user.id, CartItemRequest(variant_id=variant.id, quantity=3)
+        )
 
         result = await db.execute(select(CartItem).where(CartItem.cart_id == cart.id))
         items = result.scalars().all()
@@ -140,18 +177,20 @@ class TestCartService:
     @pytest.mark.asyncio
     async def test_remove_item_from_cart(self, db):
         """remove_item deletes the CartItem row entirely."""
-        vendor  = await _make_user(db, UserRole.VENDOR)
-        user    = await _make_user(db)
-        product = await _make_product(db, vendor.id)
+        vendor = await _make_user(db, UserRole.VENDOR)
+        user = await _make_user(db)
+        variant = await _make_product(db, vendor.id)
 
         service = CartService(db)
         cart = await service.get_or_create_cart(user_id=user.id)
-        await service.add_item(cart.id, CartItemRequest(product_id=product.id, quantity=1))
+        await service.add_item(
+            user.id, CartItemRequest(variant_id=variant.id, quantity=1)
+        )
 
         # Get the created item's ID
         result = await db.execute(select(CartItem).where(CartItem.cart_id == cart.id))
         item = result.scalar_one()
-        await service.remove_item(cart.id, item.id)
+        await service.remove_item(user.id, item.id)
 
         # Item should be gone
         result = await db.execute(select(CartItem).where(CartItem.cart_id == cart.id))
@@ -159,17 +198,21 @@ class TestCartService:
 
     @pytest.mark.asyncio
     async def test_clear_cart_removes_all_items(self, db):
-        """clear_cart empties the cart without deleting the Cart row itself."""
+        """clear empties the cart without deleting the Cart row itself."""
         vendor = await _make_user(db, UserRole.VENDOR)
-        user   = await _make_user(db)
-        p1 = await _make_product(db, vendor.id)
-        p2 = await _make_product(db, vendor.id)
+        user = await _make_user(db)
+        v1 = await _make_product(db, vendor.id)
+        v2 = await _make_product(db, vendor.id)
 
         service = CartService(db)
         cart = await service.get_or_create_cart(user_id=user.id)
-        await service.add_item(cart.id, CartItemRequest(product_id=p1.id, quantity=1))
-        await service.add_item(cart.id, CartItemRequest(product_id=p2.id, quantity=2))
-        await service.clear_cart(cart.id)
+        await service.add_item(
+            user.id, CartItemRequest(variant_id=v1.id, quantity=1)
+        )
+        await service.add_item(
+            user.id, CartItemRequest(variant_id=v2.id, quantity=2)
+        )
+        await service.clear(user.id)
 
         result = await db.execute(select(CartItem).where(CartItem.cart_id == cart.id))
         assert result.scalars().all() == []

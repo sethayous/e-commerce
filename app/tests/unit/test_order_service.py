@@ -9,11 +9,11 @@ from __future__ import annotations
 
 import uuid
 from decimal import Decimal
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.database.session import Base
 from app.core.exceptions.http import InsufficientStockException, ValidationException
@@ -24,6 +24,7 @@ from app.models import (
     Category,
     Inventory,
     Product,
+    ProductVariant,
     User,
     UserRole,
 )
@@ -67,7 +68,9 @@ async def _seed_user(db, role=UserRole.CUSTOMER) -> User:
     return user
 
 
-async def _seed_product(db, vendor_id, stock=50, price=Decimal("19.99")) -> Product:
+async def _seed_product(
+    db, vendor_id, stock=50, price=Decimal("19.99")
+) -> ProductVariant:
     cat = Category(name=f"Cat-{uuid.uuid4().hex[:4]}", slug=uuid.uuid4().hex[:10])
     db.add(cat)
     await db.flush()
@@ -81,26 +84,32 @@ async def _seed_product(db, vendor_id, stock=50, price=Decimal("19.99")) -> Prod
         base_price=price,
         is_active=True,
     )
-    db.add(product)
+    variant = ProductVariant(
+        product=product,
+        name="Default",
+        sku=f"VAR-{uuid.uuid4().hex[:8]}",
+        price_modifier=Decimal("0.00"),
+        is_active=True,
+    )
+    inventory = Inventory(variant=variant, quantity_on_hand=stock)
+    db.add_all([product, variant, inventory])
     await db.flush()
 
-    inventory = Inventory(product_id=product.id, quantity_available=stock)
-    db.add(inventory)
-    await db.flush()
-
-    return product
+    return variant
 
 
-async def _create_cart_with_item(db, user_id, product, quantity=1) -> Cart:
+async def _create_cart_with_item(
+    db, user_id, variant: ProductVariant, quantity=1
+) -> Cart:
     cart = Cart(user_id=user_id)
     db.add(cart)
     await db.flush()
 
     item = CartItem(
         cart_id=cart.id,
-        product_id=product.id,
+        variant_id=variant.id,
         quantity=quantity,
-        unit_price=product.base_price,
+        unit_price=variant.product.base_price,
     )
     db.add(item)
     await db.flush()
@@ -171,7 +180,7 @@ class TestCheckoutFlow:
 
         # Inventory should have 7 available (10 - 3), 3 reserved
         inv_result = await db.execute(
-            select(Inventory).where(Inventory.product_id == product.id)
+            select(Inventory).where(Inventory.variant_id == product.id)
         )
         inv = inv_result.scalar_one()
         assert inv.quantity_available == 7
@@ -256,7 +265,7 @@ class TestOrderCancellation:
 
         # Inventory should be fully restored
         inv_result = await db.execute(
-            select(Inventory).where(Inventory.product_id == product.id)
+            select(Inventory).where(Inventory.variant_id == product.id)
         )
         inv = inv_result.scalar_one()
         assert inv.quantity_available == 10
@@ -271,8 +280,8 @@ class TestOrderCancellation:
 
     @pytest.mark.asyncio
     async def test_cannot_cancel_delivered_order(self, db):
-        from sqlalchemy import select, update
-        from app.models import Order, OrderStatus
+        from sqlalchemy import update
+        from app.models import Order, OrderFulfillment, OrderStatus
 
         vendor = await _seed_user(db, UserRole.VENDOR)
         customer = await _seed_user(db)
@@ -282,27 +291,46 @@ class TestOrderCancellation:
         service = OrderService(db)
         order = await service.checkout(customer.id, _checkout_payload())
 
-        # Force status to delivered
+        # Force order + fulfillment to delivered
         await db.execute(
             update(Order).where(Order.id == order.id).values(status=OrderStatus.DELIVERED)
+        )
+        await db.execute(
+            update(OrderFulfillment)
+            .where(OrderFulfillment.order_id == order.id)
+            .values(status=OrderStatus.DELIVERED)
         )
         await db.flush()
 
         with pytest.raises(ValidationException) as exc_info:
             await service.cancel_order(order.id, customer.id)
-        assert "delivered" in exc_info.value.detail["message"].lower()
+        assert "cancel" in exc_info.value.detail["message"].lower()
 
 
 class TestOrderNumberGeneration:
-    def test_order_numbers_are_unique(self):
-        from app.services.order_service import _generate_order_number
-        numbers = {_generate_order_number() for _ in range(100)}
-        assert len(numbers) == 100  # all unique
+    @pytest.mark.asyncio
+    async def test_order_numbers_are_unique(self, db):
+        service = OrderService(db)
+        service._orders.order_number_exists = AsyncMock(return_value=False)
+        numbers = {await service._new_order_number() for _ in range(100)}
+        assert len(numbers) == 100
 
-    def test_order_number_format(self):
-        from app.services.order_service import _generate_order_number
-        number = _generate_order_number()
+    @pytest.mark.asyncio
+    async def test_order_number_format(self, db):
+        service = OrderService(db)
+        service._orders.order_number_exists = AsyncMock(return_value=False)
+        number = await service._new_order_number()
         parts = number.split("-")
         assert parts[0] == "EC"
-        assert len(parts[1]) == 8   # YYYYMMDD
-        assert len(parts[2]) == 6   # random suffix
+        assert len(parts[1]) == 8  # YYYYMMDD
+        assert len(parts[2]) == 6  # random suffix
+
+    @pytest.mark.asyncio
+    async def test_order_number_retries_on_collision(self, db):
+        service = OrderService(db)
+        service._orders.order_number_exists = AsyncMock(
+            side_effect=[True, True, False]
+        )
+        number = await service._new_order_number()
+        assert number.startswith("EC-")
+        assert service._orders.order_number_exists.await_count == 3

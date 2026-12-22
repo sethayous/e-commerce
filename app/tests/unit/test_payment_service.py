@@ -36,6 +36,7 @@ def payment_settings(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(settings, "PAYPAL_CLIENT_ID", "paypal-client")
     monkeypatch.setattr(settings, "PAYPAL_CLIENT_SECRET", SecretStr("paypal-secret"))
     monkeypatch.setattr(settings, "PAYPAL_MODE", "sandbox")
+    monkeypatch.setattr(settings, "PAYPAL_API_BASE_URL", "")
     monkeypatch.setattr(settings, "ABA_PAYWAY_API_KEY", SecretStr("aba-secret"))
     monkeypatch.setattr(settings, "ABA_PAYWAY_MERCHANT_ID", "ec000001")
     monkeypatch.setattr(settings, "ABA_PAYWAY_MODE", "sandbox")
@@ -77,6 +78,26 @@ class TestGatewayFactory:
     def test_unknown_provider(self):
         with pytest.raises(PaymentException, match="Unsupported payment provider"):
             get_gateway("bitcoin")
+
+    def test_gateways_default_to_sandbox_base_urls(self):
+        assert PayPalGateway()._base_url == "https://api-m.sandbox.paypal.com"
+        assert ABAPayWayGateway()._base_url == "https://checkout-sandbox.payway.com.kh"
+
+    def test_gateways_derive_live_base_urls_from_mode(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(settings, "PAYPAL_MODE", "live")
+        monkeypatch.setattr(settings, "ABA_PAYWAY_MODE", "live")
+
+        assert PayPalGateway()._base_url == "https://api-m.paypal.com"
+        assert ABAPayWayGateway()._base_url == "https://checkout.payway.com.kh"
+
+    def test_gateways_allow_base_url_override(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(settings, "PAYPAL_API_BASE_URL", "https://proxy.test/paypal/")
+        monkeypatch.setattr(settings, "ABA_PAYWAY_BASE_URL", "https://proxy.test/aba/")
+
+        assert PayPalGateway()._base_url == "https://proxy.test/paypal"
+        assert ABAPayWayGateway()._base_url == "https://proxy.test/aba"
 
 
 class TestStripeGateway:
