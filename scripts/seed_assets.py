@@ -3,9 +3,10 @@
 
 The seed pipeline prefers local assets so a demonstration does not depend on
 third-party image hosts. When ``SEED_DOWNLOAD_IMAGES=true`` (the default), the
-script first attempts to download a category-relevant photo from LoremFlickr.
-If the network is unavailable or the service rejects the request, it writes a
-unique SVG catalog image instead. Existing assets are reused on later runs.
+script first attempts to download a relevant freely licensed photo from
+Wikimedia Commons. If the network is unavailable or no suitable photo is
+found, it writes a unique SVG catalog image instead. Existing assets are reused
+on later runs.
 """
 
 from __future__ import annotations
@@ -13,8 +14,10 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import html
+import json
 import os
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -136,24 +139,101 @@ def _write_svg(path: Path, request: AssetRequest) -> None:
     path.write_text(svg, encoding="utf-8")
 
 
+def _commons_user_agent() -> str:
+    return (
+        "PhsarKhmerSeeder/1.0 "
+        "(https://github.com/sethayous/e-commerce; product catalog demo seeder)"
+    )
+
+
+def _commons_request(params: dict[str, str]) -> dict:
+    query = urllib.parse.urlencode({"format": "json", **params})
+    request = urllib.request.Request(
+        f"https://commons.wikimedia.org/w/api.php?{query}",
+        headers={
+            "User-Agent": _commons_user_agent(),
+            "Accept": "application/json",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=20) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def _commons_photo_url(query: str, width: int) -> str | None:
+    """Find a freely licensed landscape-ish product photo on Wikimedia Commons."""
+
+    search = query.replace(" product photography", "").strip()
+    titles: list[str] = []
+    for attempt in range(3):
+        try:
+            payload = _commons_request(
+                {
+                    "action": "query",
+                    "list": "search",
+                    "srsearch": f"{search} filetype:bitmap",
+                    "srnamespace": "6",
+                    "srlimit": "8",
+                }
+            )
+        except (OSError, TimeoutError, urllib.error.URLError, urllib.error.HTTPError):
+            return None
+        if "error" not in payload:
+            titles = [
+                item["title"]
+                for item in payload.get("query", {}).get("search", [])
+                if item.get("title", "").lower().endswith((".jpg", ".jpeg"))
+            ]
+            break
+        time.sleep(1.5 * (attempt + 1))
+    if not titles:
+        return None
+
+    try:
+        payload = _commons_request(
+            {
+                "action": "query",
+                "titles": "|".join(titles[:6]),
+                "prop": "imageinfo",
+                "iiprop": "url|mime|size",
+                "iiurlwidth": str(width),
+            }
+        )
+    except (OSError, TimeoutError, urllib.error.URLError, urllib.error.HTTPError):
+        return None
+
+    pages = sorted(
+        payload.get("query", {}).get("pages", {}).values(),
+        key=lambda page: page.get("index", 999),
+    )
+    for page in pages:
+        info = (page.get("imageinfo") or [{}])[0]
+        mime = info.get("mime", "")
+        if mime != "image/jpeg":
+            continue
+        if (info.get("width") or 0) < 400 or (info.get("height") or 0) < 400:
+            continue
+        url = info.get("thumburl") or info.get("url")
+        if url:
+            return url
+    return None
+
+
 def _download_photo(destination: Path, request: AssetRequest) -> bool:
     if not _DOWNLOAD_IMAGES:
         return False
 
-    query = urllib.parse.quote(request.query.replace("/", " "))
-    lock = int(hashlib.sha256(request.key.encode("utf-8")).hexdigest()[:8], 16)
-    url = (
-        f"https://loremflickr.com/{request.width}/{request.height}/{query}?lock={lock}"
-    )
+    url = _commons_photo_url(request.query, request.width)
+    if not url:
+        return False
     http_request = urllib.request.Request(
         url,
         headers={
-            "User-Agent": "PhsarKhmerDemoSeeder/1.0",
+            "User-Agent": _commons_user_agent(),
             "Accept": "image/jpeg,image/png,image/webp,*/*;q=0.8",
         },
     )
     try:
-        with urllib.request.urlopen(http_request, timeout=14) as response:
+        with urllib.request.urlopen(http_request, timeout=20) as response:
             content_type = response.headers.get("Content-Type", "")
             data = response.read(5_000_000)
         if not content_type.startswith("image/") or len(data) < 4_000:

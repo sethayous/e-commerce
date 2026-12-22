@@ -450,7 +450,7 @@ def _build_product_seeds(
                     attributes=attributes,
                     is_featured=(local_index in {0, 4}) or rng.random() < 0.12,
                     view_count=rng.randint(40, 2400),
-                    image_query=f"{noun} product photography",
+                    image_query=noun,
                     variants=variants,
                 )
             )
