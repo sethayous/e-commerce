@@ -300,6 +300,7 @@ jobs:
           curl -fsS --retry 12 --retry-delay 5 --retry-all-errors "${base}/health/ready" >/dev/null
           curl -fsS --retry 6 --retry-delay 5 --retry-all-errors "${base}/" >/dev/null
           curl -fsS --retry 6 --retry-delay 5 --retry-all-errors "${base}/api/categories" >/dev/null
+          curl -fsS --retry 6 --retry-delay 5 --retry-all-errors "${base}/api/v1/categories" >/dev/null
           echo "Public smoke test passed: ${base}"
 
       - name: Log out remote host from GHCR

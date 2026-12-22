@@ -228,10 +228,12 @@ Key routing/contract rules for production:
 - `frontend/next.config.ts` rewrites `/api/:path*` →
   `${API_URL}/:path*` and `/static/:path*` → API origin `/static/:path*`.
 - Caddy routes `/health`, `/health/*`, `/docs`, `/docs/*`, `/redoc`,
-  `/openapi.json`, and `/static/*` to `api:8000`, and everything else
-  (including `/api/*`) to `frontend:3000`. Never route `/api/*` directly to the
-  API from Caddy without preserving the `/api/v1` prefix; keeping it on Next.js
-  preserves the rewrite.
+  `/openapi.json`, `/static/*`, and `/api/v1`, `/api/v1/*` directly to
+  `api:8000`. Browser calls to other `/api/*` paths go to `frontend:3000` so
+  the Next.js rewrite (`/api/:path*` → `${API_URL}/:path*`) adds `/api/v1`.
+  Keep canonical API/webhook URLs at `/api/v1/...` and browser calls at
+  `/api/...`; never route `/api/*` directly to the API without preserving the
+  version prefix.
 - Payment secret keys stay backend-only in the server `.env`. Public
   `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` and `NEXT_PUBLIC_PAYPAL_CLIENT_ID` are
   Docker build args supplied from GitHub repository variables; changing them
