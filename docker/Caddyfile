@@ -1,0 +1,28 @@
+# Production reverse proxy for docker-compose.prod.yml.
+#
+# Set SITE_ADDRESS in the server's .env to a domain (for example
+# shop.example.com) to get automatic HTTPS via Caddy. Use :80 for plain HTTP
+# when testing by IP or placing the stack behind another TLS terminator.
+
+{$SITE_ADDRESS::80} {
+	encode zstd gzip
+
+	# FastAPI serves health probes, uploaded/static assets, and API docs.
+	@api_direct path /health /health/* /docs /docs/* /redoc /openapi.json /static/*
+	handle @api_direct {
+		reverse_proxy api:8000
+	}
+
+	# Browser API calls use NEXT_PUBLIC_API_URL=/api and are rewritten by
+	# Next.js (next.config.ts) from /api/* to http://api:8000/api/v1/*.
+	# Keep /api/* on the frontend so that rewrite stays in effect.
+	handle {
+		reverse_proxy frontend:3000
+	}
+
+	header {
+		-Server
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+}
