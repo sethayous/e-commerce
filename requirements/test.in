@@ -1,0 +1,9 @@
+-r dev.in
+-r ml.in
+
+pytest==9.1.1
+pytest-asyncio==1.4.0
+pytest-cov==7.1.0
+aiosqlite==0.22.1
+faker==40.28.1
+factory-boy==3.3.3

@@ -13,7 +13,7 @@ async def main():
     connection = await asyncpg.connect(
         host=os.getenv("POSTGRES_HOST", "localhost"),
         port=int(os.getenv("POSTGRES_PORT", "5432")),
-        user=os.getenv("POSTGRES_USER", "postgres"),
+        user=os.getenv("POSTGRES_USER", "ecommerce"),
         password=os.environ["POSTGRES_PASSWORD"],
         database=os.getenv("POSTGRES_DB", "ecommerce"),
         timeout=3,

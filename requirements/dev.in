@@ -1,0 +1,10 @@
+-r base.in
+
+watchfiles==1.2.0
+rich==15.0.0
+ipython==9.15.0
+pre-commit==4.6.0
+ruff==0.15.21
+black==26.5.1
+isort==8.0.1
+mypy==2.2.0
