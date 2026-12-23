@@ -232,6 +232,195 @@ class TestProductsEndpoints:
 # ═════════════════════════════════════════════════════════════════════════════
 
 
+class TestAuthCookieHardening:
+    @pytest.mark.asyncio
+    async def test_login_sets_httponly_cookie_without_refresh_token_in_body(
+        self, client, db
+    ):
+        email = f"cookie_{uuid.uuid4().hex[:6]}@test.com"
+        await _seed_user(db, email)
+        r = await client.post(
+            "/api/v1/auth/login",
+            json={"email": email, "password": "Pass1234"},
+        )
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["access_token"]
+        assert "refresh_token" not in body
+        assert r.headers.get("cache-control") == "no-store"
+        header = r.headers.get("set-cookie", "")
+        assert "refresh_token=" in header
+        assert "HttpOnly" in header
+        assert "Path=/api" in header
+        assert "SameSite=lax" in header
+        assert "Max-Age=604800" in header
+        assert r.cookies.get("refresh_token")
+
+    @pytest.mark.asyncio
+    async def test_refresh_rotates_cookie_and_replay_revokes_family(
+        self, client, db
+    ):
+        email = f"rotate_{uuid.uuid4().hex[:6]}@test.com"
+        await _seed_user(db, email)
+        login = await client.post(
+            "/api/v1/auth/login",
+            json={"email": email, "password": "Pass1234"},
+        )
+        old_cookie = login.cookies.get("refresh_token")
+        assert old_cookie
+
+        refreshed = await client.post("/api/v1/auth/refresh")
+        assert refreshed.status_code == 200, refreshed.text
+        new_cookie = refreshed.cookies.get("refresh_token")
+        assert new_cookie and new_cookie != old_cookie
+        assert "refresh_token" not in refreshed.json()
+        assert "HttpOnly" in refreshed.headers.get("set-cookie", "")
+        assert refreshed.headers.get("cache-control") == "no-store"
+
+        client.cookies.clear()
+        client.cookies.set("refresh_token", old_cookie, domain="testserver", path="/api")
+        replayed = await client.post("/api/v1/auth/refresh")
+        assert replayed.status_code == 401, replayed.text
+        assert replayed.json()["error"]["code"] == "UNAUTHORIZED"
+        assert "Max-Age=0" in replayed.headers.get("set-cookie", "")
+
+        client.cookies.clear()
+        client.cookies.set("refresh_token", new_cookie, domain="testserver", path="/api")
+        revoked = await client.post("/api/v1/auth/refresh")
+        assert revoked.status_code == 401, revoked.text
+
+    @pytest.mark.asyncio
+    async def test_refresh_requires_cookie_and_clears_invalid_cookie(self, client):
+        r = await client.post("/api/v1/auth/refresh")
+        assert r.status_code == 401
+        assert r.json()["error"]["code"] == "UNAUTHORIZED"
+        assert "Max-Age=0" in r.headers.get("set-cookie", "")
+
+        client.cookies.set(
+            "refresh_token", "not-a-valid-jwt", domain="testserver", path="/api"
+        )
+        invalid = await client.post("/api/v1/auth/refresh")
+        assert invalid.status_code == 401
+        assert invalid.json()["error"]["code"] == "UNAUTHORIZED"
+        assert "Max-Age=0" in invalid.headers.get("set-cookie", "")
+
+    @pytest.mark.asyncio
+    async def test_logout_revokes_family_and_clears_cookie(self, client, db):
+        email = f"logout_{uuid.uuid4().hex[:6]}@test.com"
+        await _seed_user(db, email)
+        login = await client.post(
+            "/api/v1/auth/login",
+            json={"email": email, "password": "Pass1234"},
+        )
+        old_cookie = login.cookies.get("refresh_token")
+        assert old_cookie
+
+        r = await client.post("/api/v1/auth/logout")
+        assert r.status_code == 204
+        header = r.headers.get("set-cookie", "")
+        assert "refresh_token=" in header
+        assert "Max-Age=0" in header
+        assert "Path=/api" in header
+
+        client.cookies.clear()
+        client.cookies.set("refresh_token", old_cookie, domain="testserver", path="/api")
+        replay = await client.post("/api/v1/auth/refresh")
+        assert replay.status_code == 401
+
+    @pytest.mark.asyncio
+    async def test_logout_is_idempotent_without_cookie(self, client):
+        r = await client.post("/api/v1/auth/logout")
+        assert r.status_code == 204
+        assert "Max-Age=0" in r.headers.get("set-cookie", "")
+
+    @pytest.mark.asyncio
+    async def test_logout_all_revokes_sessions_and_clears_cookie(self, client, db):
+        email = f"logoutall_{uuid.uuid4().hex[:6]}@test.com"
+        await _seed_user(db, email)
+        login = await client.post(
+            "/api/v1/auth/login",
+            json={"email": email, "password": "Pass1234"},
+        )
+        access_token = login.json()["access_token"]
+        old_cookie = login.cookies.get("refresh_token")
+        assert old_cookie
+
+        r = await client.post(
+            "/api/v1/auth/logout-all",
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+        assert r.status_code == 204, r.text
+        assert "Max-Age=0" in r.headers.get("set-cookie", "")
+
+        client.cookies.clear()
+        client.cookies.set("refresh_token", old_cookie, domain="testserver", path="/api")
+        replay = await client.post("/api/v1/auth/refresh")
+        assert replay.status_code == 401
+
+    @pytest.mark.asyncio
+    async def test_refresh_rejects_untrusted_origin_without_consuming_token(
+        self, client, db
+    ):
+        email = f"origin_{uuid.uuid4().hex[:6]}@test.com"
+        await _seed_user(db, email)
+        login = await client.post(
+            "/api/v1/auth/login",
+            json={"email": email, "password": "Pass1234"},
+        )
+        assert login.status_code == 200, login.text
+
+        blocked = await client.post(
+            "/api/v1/auth/refresh",
+            headers={"Origin": "https://evil.example"},
+        )
+        assert blocked.status_code == 403
+        assert blocked.json()["error"]["code"] == "FORBIDDEN"
+
+        allowed = await client.post(
+            "/api/v1/auth/refresh",
+            headers={"Origin": "http://localhost:3000"},
+        )
+        assert allowed.status_code == 200, allowed.text
+
+    @pytest.mark.asyncio
+    async def test_login_rejects_untrusted_origin(self, client, db):
+        email = f"logorigin_{uuid.uuid4().hex[:6]}@test.com"
+        await _seed_user(db, email)
+        r = await client.post(
+            "/api/v1/auth/login",
+            headers={"Origin": "https://evil.example"},
+            json={"email": email, "password": "Pass1234"},
+        )
+        assert r.status_code == 403
+        assert "refresh_token" not in r.headers.get("set-cookie", "")
+
+    @pytest.mark.asyncio
+    async def test_logout_rejects_untrusted_origin_without_ending_session(
+        self, client, db
+    ):
+        email = f"logoutorigin_{uuid.uuid4().hex[:6]}@test.com"
+        await _seed_user(db, email)
+        login = await client.post(
+            "/api/v1/auth/login",
+            json={"email": email, "password": "Pass1234"},
+        )
+        assert login.status_code == 200, login.text
+        assert login.cookies.get("refresh_token")
+
+        blocked = await client.post(
+            "/api/v1/auth/logout",
+            headers={"Origin": "https://evil.example"},
+        )
+        assert blocked.status_code == 403
+        assert "Max-Age=0" not in blocked.headers.get("set-cookie", "")
+
+        refreshed = await client.post(
+            "/api/v1/auth/refresh",
+            headers={"Origin": "http://localhost:3000"},
+        )
+        assert refreshed.status_code == 200, refreshed.text
+
+
 class TestInfrastructure:
     @pytest.mark.asyncio
     async def test_root_returns_app_info(self, client):

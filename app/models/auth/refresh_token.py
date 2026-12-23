@@ -28,6 +28,12 @@ class RefreshToken(Base):
         nullable=False,
         index=True,
     )
+    family_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        nullable=False,
+        index=True,
+        default=uuid.uuid4,
+    )
     token_hash: Mapped[str] = mapped_column(
         String(255),
         unique=True,

@@ -8,15 +8,23 @@ Run with:
     pytest app/tests/unit/test_auth_service.py -v
 """
 
+import hashlib
 import uuid
+from datetime import UTC, datetime, timedelta
+
 import pytest
 import pytest_asyncio
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.database.session import Base
-from app.core.exceptions.http import ConflictException, UnauthorizedException
+from app.core.exceptions.http import (
+    ConflictException,
+    RefreshTokenReuseException,
+    UnauthorizedException,
+)
 from app.core.security.tokens import verify_password
-from app.models import User, UserRole
+from app.models import RefreshToken, User, UserRole
 from app.schemas import LoginRequest, RegisterRequest
 from app.services.auth_service import AuthService
 
@@ -62,6 +70,14 @@ def _reg_payload(**overrides) -> RegisterRequest:
         password=overrides.get("password", "SecurePass1"),
         full_name=overrides.get("full_name", "Test User"),
     )
+
+
+async def _row_for(db: AsyncSession, token: str) -> RefreshToken:
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    result = await db.execute(
+        select(RefreshToken).where(RefreshToken.token_hash == token_hash)
+    )
+    return result.scalar_one()
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -196,3 +212,116 @@ class TestLogin:
             await service.login(
                 LoginRequest(email=payload.email, password=payload.password)
             )
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# Refresh token rotation, family revocation, and reuse detection
+# ═════════════════════════════════════════════════════════════════════════════
+
+class TestRefreshRotation:
+    @pytest_asyncio.fixture
+    async def user_and_tokens(self, db):
+        service = AuthService(db)
+        payload = _reg_payload()
+        user = await service.register(payload)
+        tokens = await service.login(
+            LoginRequest(email=payload.email, password=payload.password)
+        )
+        return user, payload, tokens
+
+    @pytest.mark.asyncio
+    async def test_refresh_rotates_token_within_same_family(self, db, user_and_tokens):
+        user, _, tokens = user_and_tokens
+        service = AuthService(db)
+
+        old_row = await _row_for(db, tokens.refresh_token)
+        rotated = await service.refresh(tokens.refresh_token)
+        new_row = await _row_for(db, rotated.refresh_token)
+        await db.refresh(old_row)
+
+        assert rotated.access_token
+        assert rotated.refresh_token != tokens.refresh_token
+        assert new_row.family_id == old_row.family_id
+        assert old_row.revoked is True
+        assert new_row.revoked is False
+        assert new_row.id != old_row.id
+
+    @pytest.mark.asyncio
+    async def test_replaying_rotated_token_revokes_entire_family(
+        self, db, user_and_tokens
+    ):
+        _, _, tokens = user_and_tokens
+        service = AuthService(db)
+        rotated = await service.refresh(tokens.refresh_token)
+
+        with pytest.raises(RefreshTokenReuseException) as exc_info:
+            await service.refresh(tokens.refresh_token)
+        assert isinstance(exc_info.value, UnauthorizedException)
+
+        new_row = await _row_for(db, rotated.refresh_token)
+        await db.refresh(new_row)
+        assert new_row.revoked is True
+
+        with pytest.raises(UnauthorizedException):
+            await service.refresh(rotated.refresh_token)
+
+    @pytest.mark.asyncio
+    async def test_separate_logins_use_distinct_families(self, db, user_and_tokens):
+        user, payload, first = user_and_tokens
+        service = AuthService(db)
+        second = await service.login(
+            LoginRequest(email=payload.email, password=payload.password)
+        )
+        first_row = await _row_for(db, first.refresh_token)
+        second_row = await _row_for(db, second.refresh_token)
+
+        assert first_row.family_id != second_row.family_id
+
+        rotated_first = await service.refresh(first.refresh_token)
+        rotated_first_row = await _row_for(db, rotated_first.refresh_token)
+        await service.revoke_session(user.id, first_row.id)
+        await db.refresh(first_row)
+        await db.refresh(rotated_first_row)
+        assert first_row.revoked is True
+        assert rotated_first_row.revoked is True
+
+        rotated_second = await service.refresh(second.refresh_token)
+        assert rotated_second.refresh_token
+
+    @pytest.mark.asyncio
+    async def test_logout_revokes_rotated_family(self, db, user_and_tokens):
+        _, _, tokens = user_and_tokens
+        service = AuthService(db)
+        rotated = await service.refresh(tokens.refresh_token)
+
+        await service.logout(tokens.refresh_token)
+
+        new_row = await _row_for(db, rotated.refresh_token)
+        await db.refresh(new_row)
+        assert new_row.revoked is True
+        with pytest.raises(UnauthorizedException):
+            await service.refresh(rotated.refresh_token)
+
+    @pytest.mark.asyncio
+    async def test_expired_stored_token_is_rejected(self, db, user_and_tokens):
+        _, _, tokens = user_and_tokens
+        service = AuthService(db)
+        row = await _row_for(db, tokens.refresh_token)
+        row.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        db.add(row)
+        await db.flush()
+
+        with pytest.raises(UnauthorizedException):
+            await service.refresh(tokens.refresh_token)
+
+    @pytest.mark.asyncio
+    async def test_logout_all_devices_revokes_all_tokens(self, db, user_and_tokens):
+        user, _, tokens = user_and_tokens
+        service = AuthService(db)
+
+        await service.logout_all_devices(user.id)
+
+        row = await _row_for(db, tokens.refresh_token)
+        await db.refresh(row)
+        assert row.revoked is True
+        assert await service.list_active_sessions(user.id) == []

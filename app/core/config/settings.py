@@ -57,6 +57,11 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=60, gt=0)
     REFRESH_TOKEN_EXPIRE_DAYS: int = Field(default=7, gt=0)
+    REFRESH_COOKIE_NAME: str = "refresh_token"
+    REFRESH_COOKIE_PATH: str = "/api"
+    REFRESH_COOKIE_SECURE: bool = False
+    REFRESH_COOKIE_SAMESITE: Literal["lax", "strict"] = "lax"
+    REFRESH_COOKIE_DOMAIN: str = ""
     BCRYPT_ROUNDS: int = Field(default=12, ge=10, le=16)
     BACKEND_CORS_ORIGINS: CsvList = []
     ALLOWED_HOSTS: CsvList = [
@@ -213,6 +218,19 @@ class Settings(BaseSettings):
         return [str(origin).rstrip("/") for origin in self.BACKEND_CORS_ORIGINS]
 
     @property
+    def EFFECTIVE_REFRESH_COOKIE_SECURE(self) -> bool:
+        """Require Secure refresh cookies outside local development and tests."""
+        return self.REFRESH_COOKIE_SECURE or self.APP_ENV in {"staging", "production"}
+
+    @property
+    def TRUSTED_FRONTEND_ORIGINS(self) -> list[str]:
+        origins = set(self.CORS_ORIGINS)
+        for value in (self.FRONTEND_URL, self.BACKEND_URL):
+            if value and value.strip():
+                origins.add(value.strip().rstrip("/"))
+        return sorted(origins)
+
+    @property
     def ML_ARTIFACT_PATH(self) -> Path:
         return self.ML_ARTIFACT_DIR / self.ML_ARTIFACT_FILENAME
 
@@ -221,6 +239,10 @@ class Settings(BaseSettings):
         secret = self.SECRET_KEY.get_secret_value()
         if len(secret) < 32:
             raise ValueError("SECRET_KEY must contain at least 32 characters")
+        if not self.REFRESH_COOKIE_NAME.strip():
+            raise ValueError("REFRESH_COOKIE_NAME must not be empty")
+        if not self.REFRESH_COOKIE_PATH.startswith("/"):
+            raise ValueError("REFRESH_COOKIE_PATH must start with '/'")
         if self.APP_ENV == "production":
             lowered = secret.lower()
             if any(

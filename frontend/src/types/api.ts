@@ -19,7 +19,6 @@ export interface PaginatedResponse<T> {
 // Authentication and users
 export type RegisterRequest = Schema["RegisterRequest"];
 export type LoginRequest = Schema["LoginRequest"];
-export type RefreshRequest = Schema["RefreshRequest"];
 export type TokenResponse = Schema["TokenResponse"];
 export type UserRole = Schema["UserRole"];
 export type UserResponse = Schema["UserResponse"] & {

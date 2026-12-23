@@ -69,6 +69,22 @@ class RefreshTokenRepository(BaseRepository[RefreshToken]):
         await self._db.flush()
         return bool(cast(CursorResult[Any], result).rowcount)
 
+    async def revoke_family(
+        self,
+        family_id: UUID,
+        *,
+        user_id: UUID | None = None,
+    ) -> int:
+        stmt = update(RefreshToken).where(
+            RefreshToken.family_id == family_id,
+            RefreshToken.revoked.is_(False),
+        )
+        if user_id is not None:
+            stmt = stmt.where(RefreshToken.user_id == user_id)
+        result = await self._db.execute(stmt.values(revoked=True))
+        await self._db.flush()
+        return int(cast(CursorResult[Any], result).rowcount or 0)
+
     async def revoke_all_for_user(self, user_id: UUID) -> int:
         result = await self._db.execute(
             update(RefreshToken)

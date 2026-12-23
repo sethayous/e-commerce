@@ -3,12 +3,18 @@
 const SERVER_API_URL = process.env.API_URL ?? "http://localhost:8000/api/v1";
 const BROWSER_API_URL = process.env.NEXT_PUBLIC_API_URL ?? "/api";
 
-const ACCESS_KEY = "access_token";
-const REFRESH_KEY = "refresh_token";
+const LEGACY_TOKEN_KEYS = ["access_token", "refresh_token"] as const;
+const NO_REFRESH_PATHS = [
+  "/auth/login",
+  "/auth/register",
+  "/auth/refresh",
+  "/auth/logout",
+] as const;
 
 let accessToken: string | null = null;
-let refreshToken: string | null = null;
 let refreshPromise: Promise<string> | null = null;
+let refreshAbortController: AbortController | null = null;
+let authEpoch = 0;
 
 export function getApiBaseUrl(): string {
   return typeof window === "undefined" ? SERVER_API_URL : BROWSER_API_URL;
@@ -42,33 +48,39 @@ export function resolveMediaUrl(value: string | null | undefined): string {
   return `/${normalized.replace(/^\/+/, "")}`;
 }
 
-export function setAuthTokens(access: string, refresh: string): void {
-  accessToken = access;
-  refreshToken = refresh;
-  if (typeof window !== "undefined") {
-    localStorage.setItem(ACCESS_KEY, access);
-    localStorage.setItem(REFRESH_KEY, refresh);
-  }
+function cancelPendingRefresh(): void {
+  refreshAbortController?.abort();
+  refreshAbortController = null;
 }
 
-export function hydrateAuthTokens(): void {
+export function setAccessToken(token: string | null): void {
+  authEpoch += 1;
+  accessToken = token;
+  refreshPromise = null;
+  cancelPendingRefresh();
+}
+
+export function getAccessToken(): string | null {
+  return accessToken;
+}
+
+export function clearLegacyAuthStorage(): void {
   if (typeof window === "undefined") return;
-  accessToken = localStorage.getItem(ACCESS_KEY);
-  refreshToken = localStorage.getItem(REFRESH_KEY);
+  try {
+    for (const key of LEGACY_TOKEN_KEYS) {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // Storage may be unavailable in hardened/private browsing contexts.
+  }
 }
 
 export function clearAuthTokens(): void {
+  authEpoch += 1;
   accessToken = null;
-  refreshToken = null;
-  if (typeof window !== "undefined") {
-    localStorage.removeItem(ACCESS_KEY);
-    localStorage.removeItem(REFRESH_KEY);
-  }
-}
-
-export function hasStoredAccessToken(): boolean {
-  if (typeof window === "undefined") return false;
-  return Boolean(localStorage.getItem(ACCESS_KEY));
+  refreshPromise = null;
+  cancelPendingRefresh();
+  clearLegacyAuthStorage();
 }
 
 export class ApiError extends Error {
@@ -114,27 +126,107 @@ async function parseResponseBody(response: Response): Promise<unknown> {
   return text || undefined;
 }
 
-async function refreshAccessToken(): Promise<string> {
-  if (!refreshToken && typeof window !== "undefined") {
-    refreshToken = localStorage.getItem(REFRESH_KEY);
-  }
-  if (!refreshToken) throw new ApiError(401, "NO_REFRESH_TOKEN", "No refresh token");
+function shouldAttemptRefresh(path: string): boolean {
+  const pathname = path.split("?", 1)[0];
+  return !NO_REFRESH_PATHS.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  );
+}
 
-  const response = await fetch(`${getApiBaseUrl()}/auth/refresh`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ refresh_token: refreshToken }),
-  });
+// lib.dom types LockManager's callback as returning T instead of Promise<T>;
+// the Web Locks runtime resolves the callback's promise value directly.
+type RefreshLockManager = {
+  request<T>(name: string, callback: () => Promise<T>): Promise<T>;
+};
+
+function withRefreshLock<T>(task: () => Promise<T>): Promise<T> {
+  if (typeof navigator === "undefined") return task();
+  const locks = navigator.locks as unknown as RefreshLockManager | undefined;
+  if (typeof locks?.request !== "function") return task();
+  // Serialize refreshes across tabs so concurrent rotations do not reuse a
+  // token that another tab has just replaced.
+  return locks.request("phsarkhmer-auth-refresh", () => task());
+}
+
+function authStateChangedError(): ApiError {
+  return new ApiError(
+    409,
+    "AUTH_STATE_CHANGED",
+    "Authentication state changed while refreshing",
+  );
+}
+
+async function performRefresh(
+  expectedEpoch: number,
+  signal: AbortSignal,
+): Promise<string> {
+  if (expectedEpoch !== authEpoch || signal.aborted) {
+    throw authStateChangedError();
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`${getApiBaseUrl()}/auth/refresh`, {
+      method: "POST",
+      credentials: "include",
+      headers: { Accept: "application/json" },
+      signal,
+    });
+  } catch (error) {
+    if (expectedEpoch !== authEpoch || signal.aborted) {
+      throw authStateChangedError();
+    }
+    throw new ApiError(
+      0,
+      "NETWORK_ERROR",
+      `Cannot reach the API at ${getApiBaseUrl()}`,
+      error,
+    );
+  }
 
   const body = await parseResponseBody(response);
-  if (!response.ok) throw normalizeError(body, response.status);
+  if (expectedEpoch !== authEpoch || signal.aborted) {
+    throw authStateChangedError();
+  }
+  if (!response.ok) {
+    if (response.status === 401) {
+      accessToken = null;
+    }
+    throw normalizeError(body, response.status);
+  }
 
-  const tokens = body as {
-    access_token: string;
-    refresh_token: string;
-  };
-  setAuthTokens(tokens.access_token, tokens.refresh_token);
+  const tokens = body as { access_token?: string } | null;
+  if (!tokens?.access_token) {
+    throw new ApiError(
+      500,
+      "INVALID_RESPONSE",
+      "Refresh response did not include an access token",
+    );
+  }
+  accessToken = tokens.access_token;
   return tokens.access_token;
+}
+
+export function refreshAccessToken(): Promise<string> {
+  if (!refreshPromise) {
+    const epoch = authEpoch;
+    const controller = new AbortController();
+    refreshAbortController = controller;
+    const promise = withRefreshLock(() =>
+      performRefresh(epoch, controller.signal),
+    );
+    refreshPromise = promise;
+    const settle = () => {
+      if (refreshPromise === promise) {
+        refreshPromise = null;
+        if (refreshAbortController === controller) {
+          refreshAbortController = null;
+        }
+      }
+    };
+    void promise.then(settle, settle);
+  }
+  return refreshPromise;
 }
 
 export async function apiFetch<T>(
@@ -142,10 +234,6 @@ export async function apiFetch<T>(
   options: RequestInit = {},
   retryOnUnauthorized = true,
 ): Promise<T> {
-  if (typeof window !== "undefined" && accessToken === null) {
-    hydrateAuthTokens();
-  }
-
   const headers = new Headers(options.headers);
   const isFormData = options.body instanceof FormData;
   if (!isFormData && options.body != null && !headers.has("Content-Type")) {
@@ -160,6 +248,7 @@ export async function apiFetch<T>(
     response = await fetch(`${getApiBaseUrl()}${path}`, {
       ...options,
       headers,
+      credentials: "include",
     });
   } catch (error) {
     throw new ApiError(
@@ -173,17 +262,16 @@ export async function apiFetch<T>(
   if (
     response.status === 401 &&
     retryOnUnauthorized &&
-    !path.startsWith("/auth/refresh") &&
-    refreshToken
+    shouldAttemptRefresh(path) &&
+    typeof window !== "undefined"
   ) {
-    refreshPromise ??= refreshAccessToken().finally(() => {
-      refreshPromise = null;
-    });
     try {
-      await refreshPromise;
+      await refreshAccessToken();
       return apiFetch<T>(path, options, false);
     } catch (error) {
-      clearAuthTokens();
+      if (!(error instanceof ApiError && error.code === "AUTH_STATE_CHANGED")) {
+        clearAuthTokens();
+      }
       throw error;
     }
   }
@@ -196,17 +284,44 @@ export async function apiFetch<T>(
 export async function apiFetchBlob(
   path: string,
   options: RequestInit = {},
+  retryOnUnauthorized = true,
 ): Promise<Blob> {
-  if (typeof window !== "undefined" && accessToken === null) {
-    hydrateAuthTokens();
-  }
   const headers = new Headers(options.headers);
   if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
 
-  const response = await fetch(`${getApiBaseUrl()}${path}`, {
-    ...options,
-    headers,
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${getApiBaseUrl()}${path}`, {
+      ...options,
+      headers,
+      credentials: "include",
+    });
+  } catch (error) {
+    throw new ApiError(
+      0,
+      "NETWORK_ERROR",
+      `Cannot reach the API at ${getApiBaseUrl()}`,
+      error,
+    );
+  }
+
+  if (
+    response.status === 401 &&
+    retryOnUnauthorized &&
+    shouldAttemptRefresh(path) &&
+    typeof window !== "undefined"
+  ) {
+    try {
+      await refreshAccessToken();
+      return apiFetchBlob(path, options, false);
+    } catch (error) {
+      if (!(error instanceof ApiError && error.code === "AUTH_STATE_CHANGED")) {
+        clearAuthTokens();
+      }
+      throw error;
+    }
+  }
+
   if (!response.ok) {
     const body = await parseResponseBody(response);
     throw normalizeError(body, response.status);
@@ -226,4 +341,10 @@ export function buildQuery(params: Record<string, unknown>): string {
 
 export function jsonBody(value: unknown): string {
   return JSON.stringify(value);
+}
+
+if (typeof window !== "undefined") {
+  // Remove tokens written by pre-cookie releases; credentials now live in
+  // memory (access token) and an HttpOnly cookie (refresh token).
+  clearLegacyAuthStorage();
 }

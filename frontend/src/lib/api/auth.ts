@@ -5,12 +5,7 @@ import type {
   TokenResponse,
   UserResponse,
 } from "@/src/types/api";
-import {
-  apiFetch,
-  clearAuthTokens,
-  jsonBody,
-  setAuthTokens,
-} from "./client";
+import { apiFetch, clearAuthTokens, jsonBody, setAccessToken } from "./client";
 
 export const authApi = {
   register: (payload: RegisterRequest) =>
@@ -24,24 +19,15 @@ export const authApi = {
       method: "POST",
       body: jsonBody(payload),
     });
-    setAuthTokens(tokens.access_token, tokens.refresh_token);
+    setAccessToken(tokens.access_token);
     return tokens;
   },
 
   me: () => apiFetch<UserResponse>("/auth/me"),
 
   logout: async (): Promise<void> => {
-    const refresh =
-      typeof window !== "undefined"
-        ? localStorage.getItem("refresh_token")
-        : null;
     try {
-      if (refresh) {
-        await apiFetch<void>("/auth/logout", {
-          method: "POST",
-          body: jsonBody({ refresh_token: refresh }),
-        });
-      }
+      await apiFetch<void>("/auth/logout", { method: "POST" });
     } finally {
       clearAuthTokens();
     }

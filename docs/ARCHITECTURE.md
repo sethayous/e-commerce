@@ -85,11 +85,16 @@ app/main.py (app factory, middleware, health, static mount)
   `X-Response-Time`), centralized exception handlers, `/static` mounting, and
   the versioned API router. `/health/live` is a liveness probe; `/health/ready`
   reports readiness (requires PostgreSQL) and `/health` returns service status.
-- Authentication uses JWT access and refresh tokens with role-based
-  dependencies: `CurrentUser`, `AdminUser`, `VendorUser`, `CustomerUser`, and
-  `SuperAdminUser` from `app/core/security/dependencies.py`. Refresh tokens
-  are persisted server-side (`refresh_tokens`) so sessions can be listed and
-  revoked.
+- Authentication uses short-lived JWT access tokens kept only in browser
+  memory and rotating refresh tokens delivered in an `HttpOnly`, `SameSite`
+  cookie scoped to `/api` (`Secure` is forced in staging/production). Refresh
+  tokens are persisted server-side (`refresh_tokens`) with a `family_id`:
+  rotation issues a new token in the same family, and replaying a revoked or
+  rotated token revokes the entire family. Login, refresh, and logout validate
+  browser `Origin`/`Referer`/Fetch Metadata against the configured frontend
+  and CORS origins. Role-based dependencies (`CurrentUser`, `AdminUser`,
+  `VendorUser`, `CustomerUser`, `SuperAdminUser`) live in
+  `app/core/security/dependencies.py`; sessions can be listed and revoked.
 - `app/core/config/settings.py` validates environment variables and derived
   URLs. In production it rejects placeholder secrets, wildcard CORS/hosts, and
   `DEBUG=true`. `/docs`, `/redoc`, and `/openapi.json` are disabled in
@@ -102,7 +107,8 @@ app/main.py (app factory, middleware, health, static mount)
 Alembic revisions (starting at `b4d13e471d9c`) create and evolve the schema in
 PostgreSQL:
 
-- Users, roles, addresses, refresh tokens, saved payment methods, push devices.
+- Users, roles, addresses, refresh tokens (with rotation families), saved
+  payment methods, push devices.
 - Categories, products, product images, product variants, inventory per
   variant, inventory transactions, reviews, wishlist items.
 - Carts and cart items, coupons, orders, order items, per-vendor order
@@ -148,9 +154,13 @@ Alembic uses `settings.SYNC_DATABASE_URL` (`postgresql+psycopg://...`) in
   and TanStack Query for server state; forms use React Hook Form + Zod.
   Shared icons come from `lucide-react`, charts from Recharts, and toasts from
   `react-hot-toast`. Styling is Tailwind CSS 4 with CSS variables/themes.
-- `frontend/src/lib/api/client.ts` is the shared browser/server HTTP client and
-  auth token handler. Browser calls use `NEXT_PUBLIC_API_URL=/api`;
-  server components use runtime `API_URL=http://api:8000/api/v1`.
+- `frontend/src/lib/api/client.ts` is the shared browser/server HTTP client. It
+  keeps the access token in memory only, refreshes it from the `HttpOnly`
+  refresh cookie with `credentials: "include"` (single-flight plus cross-tab
+  `navigator.locks` serialization), retries non-auth requests once after a
+  `401`, and purges legacy `localStorage` tokens. Browser calls use
+  `NEXT_PUBLIC_API_URL=/api`; server components use runtime
+  `API_URL=http://api:8000/api/v1`.
 - `frontend/next.config.ts` enables standalone output and rewrites
   `/api/:path*` to `${API_URL}/:path*` and `/static/:path*` to the backend
   origin's `/static/:path*`. Allowed remote image hosts include localhost,

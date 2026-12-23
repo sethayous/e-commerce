@@ -2,20 +2,28 @@
 
 The service owns authentication business rules while repositories own database
 queries. Methods flush changes but never commit or roll back; the request/unit
-of work owns the transaction.
+of work owns the transaction. The one security-sensitive exception is refresh
+token reuse detection: the reuse exception is caught by the auth router, which
+commits the family revocation before returning a 401 response.
 """
 
 from __future__ import annotations
 
 import hashlib
+import logging
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config.settings import settings
-from app.core.exceptions.http import ConflictException, UnauthorizedException
+from app.core.exceptions.http import (
+    ConflictException,
+    RefreshTokenReuseException,
+    UnauthorizedException,
+)
 from app.core.security.tokens import (
     TokenType,
     create_access_token,
@@ -29,7 +37,19 @@ from app.models.auth.user import User
 from app.models.enums.user import UserRole
 from app.repositories.refresh_token_repository import RefreshTokenRepository
 from app.repositories.user_repository import UserRepository
-from app.schemas.auth import LoginRequest, RegisterRequest, TokenResponse
+from app.schemas.auth import LoginRequest, RegisterRequest
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class TokenPair:
+    """Issued access token plus the rotating refresh token for the cookie."""
+
+    access_token: str
+    refresh_token: str
+    token_type: str
+    expires_in: int
 
 
 def _hash_token(token: str) -> str:
@@ -53,6 +73,13 @@ def _payload_user_id(payload: Any) -> UUID:
         raise UnauthorizedException(
             "Refresh token contains an invalid user identifier"
         ) from exc
+
+
+def _is_expired(expires_at: datetime, now: datetime) -> bool:
+    """Compare timestamps safely for both aware PostgreSQL and naive SQLite."""
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=UTC)
+    return expires_at <= now
 
 
 class AuthService:
@@ -86,7 +113,7 @@ class AuthService:
         payload: LoginRequest,
         user_agent: str | None = None,
         ip_address: str | None = None,
-    ) -> TokenResponse:
+    ) -> TokenPair:
         user = await self._users.get_by_email(str(payload.email))
         if user is None or not verify_password(payload.password, user.hashed_password):
             raise UnauthorizedException("Invalid email or password")
@@ -95,6 +122,7 @@ class AuthService:
 
         tokens = await self._issue_tokens(
             user,
+            family_id=uuid4(),
             user_agent=user_agent,
             ip_address=ip_address,
         )
@@ -111,7 +139,7 @@ class AuthService:
         *,
         user_agent: str | None = None,
         ip_address: str | None = None,
-    ) -> TokenResponse:
+    ) -> TokenPair:
         payload = decode_token(
             refresh_token,
             expected_type=TokenType.REFRESH,
@@ -121,11 +149,24 @@ class AuthService:
 
         stored = await self._tokens.get_by_hash(
             _hash_token(refresh_token),
-            active_only=True,
-            now=now,
             for_update=True,
         )
         if stored is None or stored.user_id != user_id:
+            raise UnauthorizedException("Invalid or revoked refresh token")
+
+        if stored.revoked:
+            await self._tokens.revoke_family(
+                stored.family_id,
+                user_id=stored.user_id,
+            )
+            logger.warning(
+                "Refresh token reuse detected for user %s; revoked family %s",
+                stored.user_id,
+                stored.family_id,
+            )
+            raise RefreshTokenReuseException()
+
+        if _is_expired(stored.expires_at, now):
             raise UnauthorizedException("Invalid or revoked refresh token")
 
         user = await self._users.get_by_id(user_id)
@@ -135,6 +176,7 @@ class AuthService:
         await self._tokens.revoke(stored.id)
         return await self._issue_tokens(
             user,
+            family_id=stored.family_id,
             user_agent=user_agent or stored.user_agent,
             ip_address=ip_address or stored.ip_address,
         )
@@ -144,8 +186,11 @@ class AuthService:
             _hash_token(refresh_token),
             for_update=True,
         )
-        if stored is not None and not stored.revoked:
-            await self._tokens.revoke(stored.id)
+        if stored is not None:
+            await self._tokens.revoke_family(
+                stored.family_id,
+                user_id=stored.user_id,
+            )
 
     async def logout_all_devices(self, user_id: UUID) -> None:
         await self._tokens.revoke_all_for_user(user_id)
@@ -157,15 +202,16 @@ class AuthService:
         token = await self._tokens.get_by_id(token_id, for_update=True)
         if token is None or token.user_id != user_id:
             return
-        await self._tokens.revoke(token.id)
+        await self._tokens.revoke_family(token.family_id, user_id=user_id)
 
     async def _issue_tokens(
         self,
         user: User,
         *,
+        family_id: UUID,
         user_agent: str | None = None,
         ip_address: str | None = None,
-    ) -> TokenResponse:
+    ) -> TokenPair:
         access_token = create_access_token(user.id, role=user.role)
         refresh_token = create_refresh_token(user.id)
 
@@ -174,13 +220,14 @@ class AuthService:
 
         await self._tokens.create(
             user_id=user.id,
+            family_id=family_id,
             token_hash=_hash_token(refresh_token),
             expires_at=datetime.now(UTC) + timedelta(days=expire_days),
             user_agent=user_agent[:500] if user_agent else None,
             ip_address=ip_address[:45] if ip_address else None,
         )
 
-        return TokenResponse(
+        return TokenPair(
             access_token=access_token,
             refresh_token=refresh_token,
             token_type="bearer",

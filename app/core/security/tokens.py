@@ -10,7 +10,7 @@ Password hashing strategy:
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from jose import JWTError, jwt
 from pwdlib import PasswordHash
@@ -76,6 +76,7 @@ def _create_token(
         "type": token_type,
         "iat": now,
         "exp": now + expires_delta,
+        "jti": str(uuid4()),
     }
     if additional_claims:
         claims.update(additional_claims)
