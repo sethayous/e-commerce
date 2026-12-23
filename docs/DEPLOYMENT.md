@@ -236,6 +236,15 @@ Required changes:
   refresh-token cookie HTTPS-only. The cookie is `HttpOnly`, `SameSite=lax`,
   scoped to `/api`, and survives the Next.js `/api` rewrite without exposing
   the token to browser JavaScript.
+- `TRUSTED_PROXIES`: single-quoted JSON array of IPs/CIDRs allowed to supply
+  `X-Forwarded-For`. The production template trusts private Docker network
+  ranges because Caddy and the internal Next.js container proxy browser traffic
+  to the API and only Caddy publishes public ports. Narrow this to your
+  deployed Docker subnet if you configure one explicitly; never expose the API
+  port publicly or trust a range that includes untrusted clients.
+- `EXPOSE_TRACEBACKS=false`: stack traces are always logged server-side, but
+  returned in `500` responses only when this is explicitly enabled in
+  `development`/`test`. Startup rejects `true` in staging/production.
 - `BACKEND_CORS_ORIGINS` and `ALLOWED_HOSTS`: single-quoted JSON arrays. Keep
   `localhost`, `127.0.0.1`, and `api` in `ALLOWED_HOSTS` so container health
   checks and internal requests work, and add your public domain:
@@ -250,7 +259,10 @@ Required changes:
   belong only in this `.env`. Configure provider webhook URLs using your public
   domain and the canonical `/api/v1/...` paths, for example
   `https://shop.example.com/api/v1/payments/webhooks/stripe` and
-  `https://shop.example.com/api/v1/payments/webhooks/aba-payway`.
+  `https://shop.example.com/api/v1/payments/webhooks/aba-payway`. Verified
+  webhook deliveries are deduplicated in `payment_webhook_events` (added by
+  Alembic revision `9c4f2b7a1d68`); duplicate replays receive `200` with
+  `"duplicate": true`.
 - `SMTP_*` and Firebase settings if you use email or push notifications.
 - `IMAGE_PREFIX` defaults to `ghcr.io/sethayous/e-commerce`; CD overrides it
   together with `IMAGE_TAG` on every deployment. `IMAGE_TAG=latest` allows a
@@ -371,6 +383,7 @@ Notes:
 | `Missing .../.env` in deploy step | Create `/opt/phsarkhmer/.env` from `.env.production.example`; CD only uploads stack files, not `.env` |
 | Compose fails to parse `.env` list settings | Keep JSON-array values in single quotes, e.g. `ALLOWED_HOSTS='["localhost","127.0.0.1","api","shop.example.com"]'` |
 | API returns `Invalid host header` / 400 | Add the public domain to `ALLOWED_HOSTS` and restart the API |
+| All clients share one rate-limit bucket or audit IP shows the proxy address | Add Caddy/Next.js Docker CIDRs to `TRUSTED_PROXIES` and restart the API; confirm the API port stays internal |
 | Caddy cannot issue a certificate | Verify DNS points at the server, ports 80/443 are reachable, and `SITE_ADDRESS` is the real domain |
 | API container restarts | `docker compose ... logs api`; check `SECRET_KEY` is not a placeholder, passwords match their data services, and migrations succeeded |
 | Frontend is up but `/api/...` returns 404 | Confirm Caddy routes `/api/*` to `frontend:3000` and the frontend runs with `API_URL=http://api:8000/api/v1` |

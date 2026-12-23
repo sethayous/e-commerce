@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from fastapi import Request, Response
+from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.types import ASGIApp
 
 from app.core.config.settings import settings
-from fastapi.responses import JSONResponse
+from app.core.security.client_ip import resolve_client_ip
 
 RATE_LIMIT_EXEMPT_PATHS = {
     "/",
@@ -18,6 +21,7 @@ RATE_LIMIT_EXEMPT_PATHS = {
     "/redoc",
     "/openapi.json",
     "/api/v1/payments/webhooks/stripe",
+    "/api/v1/payments/webhooks/aba-payway",
 }
 
 
@@ -29,10 +33,12 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         app: ASGIApp,
         max_requests: int,
         window_seconds: int,
+        trusted_proxies: Sequence[str] | None = None,
     ) -> None:
         super().__init__(app)
         self._max_requests = max_requests
         self._window_seconds = window_seconds
+        self._trusted_proxies = tuple(trusted_proxies or ())
 
     async def dispatch(self, request: Request, call_next) -> Response:
         if request.url.path in RATE_LIMIT_EXEMPT_PATHS:
@@ -65,6 +71,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                     "Retry-After": str(self._window_seconds),
                     "X-RateLimit-Limit": str(self._max_requests),
                     "X-RateLimit-Remaining": "0",
+                    "X-RateLimit-Reset": str(self._window_seconds),
                 },
             )
 
@@ -74,12 +81,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         response.headers["X-RateLimit-Reset"] = str(self._window_seconds)
         return response
 
-    @staticmethod
-    def _client_ip(request: Request) -> str:
-        forwarded = request.headers.get("x-forwarded-for")
-        if forwarded:
-            return forwarded.split(",", 1)[0].strip()
-        return request.client.host if request.client else "unknown"
+    def _client_ip(self, request: Request) -> str:
+        return resolve_client_ip(request, self._trusted_proxies)
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):

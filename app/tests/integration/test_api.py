@@ -17,12 +17,14 @@ import uuid
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app.core.config.settings import settings
 from app.core.database.session import Base, get_db
 from app.core.security.tokens import hash_password
 from app.main import create_app
-from app.models import Category, Inventory, Product, User, UserRole
+from app.models import Category, Inventory, Product, RefreshToken, User, UserRole
 
 TEST_DB_URL = "sqlite+aiosqlite:///:memory:"
 pytestmark = pytest.mark.integration
@@ -326,6 +328,51 @@ class TestAuthCookieHardening:
         client.cookies.set("refresh_token", old_cookie, domain="testserver", path="/api")
         replay = await client.post("/api/v1/auth/refresh")
         assert replay.status_code == 401
+
+    @pytest.mark.asyncio
+    async def test_login_ignores_untrusted_forwarded_for_and_uses_peer_ip(
+        self, client, db
+    ):
+        email = f"ip_peer_{uuid.uuid4().hex[:6]}@test.com"
+        user = await _seed_user(db, email)
+
+        r = await client.post(
+            "/api/v1/auth/login",
+            headers={"X-Forwarded-For": "203.0.113.99"},
+            json={"email": email, "password": "Pass1234"},
+        )
+        assert r.status_code == 200, r.text
+
+        tokens = (
+            await db.execute(
+                select(RefreshToken).where(RefreshToken.user_id == user.id)
+            )
+        ).scalars().all()
+        assert len(tokens) == 1
+        assert tokens[0].ip_address == "127.0.0.1"
+
+    @pytest.mark.asyncio
+    async def test_login_honors_forwarded_for_from_trusted_proxy(
+        self, client, db, monkeypatch
+    ):
+        monkeypatch.setattr(settings, "TRUSTED_PROXIES", ["127.0.0.1"])
+        email = f"ip_proxy_{uuid.uuid4().hex[:6]}@test.com"
+        user = await _seed_user(db, email)
+
+        r = await client.post(
+            "/api/v1/auth/login",
+            headers={"X-Forwarded-For": "198.51.100.77, 203.0.113.99"},
+            json={"email": email, "password": "Pass1234"},
+        )
+        assert r.status_code == 200, r.text
+
+        tokens = (
+            await db.execute(
+                select(RefreshToken).where(RefreshToken.user_id == user.id)
+            )
+        ).scalars().all()
+        assert len(tokens) == 1
+        assert tokens[0].ip_address == "203.0.113.99"
 
     @pytest.mark.asyncio
     async def test_logout_is_idempotent_without_cookie(self, client):

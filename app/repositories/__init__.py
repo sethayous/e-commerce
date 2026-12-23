@@ -10,6 +10,7 @@ from .coupon_repository import CouponRepository
 from .inventory_repository import InventoryRepository, InventoryTransactionRepository
 from .order_repository import OrderRepository
 from .payment_repository import PaymentRepository
+from .payment_webhook_repository import PaymentWebhookEventRepository
 from .product_image_repository import ProductImageRepository
 from .product_repository import ProductRepository
 from .product_variant_repository import ProductVariantRepository
@@ -38,6 +39,7 @@ __all__ = [
     "CouponRepository",
     "OrderRepository",
     "PaymentRepository",
+    "PaymentWebhookEventRepository",
     "ShipmentRepository",
     "BehaviorEventRepository",
     "ChatbotConversationRepository",

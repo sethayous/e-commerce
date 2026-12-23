@@ -85,6 +85,14 @@ app/main.py (app factory, middleware, health, static mount)
   `X-Response-Time`), centralized exception handlers, `/static` mounting, and
   the versioned API router. `/health/live` is a liveness probe; `/health/ready`
   reports readiness (requires PostgreSQL) and `/health` returns service status.
+- Rate limiting (`app/core/middleware/rate_limit.py`) stores sliding windows in
+  Redis keyed by resolved client IP and path, fails open when Redis is
+  unavailable, returns `Retry-After` and `X-RateLimit-*` headers, and exempts
+  payment webhook endpoints. Client IP resolution
+  (`app/core/security/client_ip.py`) ignores `X-Forwarded-For` unless the
+  direct peer is in `TRUSTED_PROXIES` (validated IP/CIDR list); trusted chains
+  are walked right-to-left so spoofed prefixes cannot change the address. The
+  same resolver records the IP address on login/refresh token sessions.
 - Authentication uses short-lived JWT access tokens kept only in browser
   memory and rotating refresh tokens delivered in an `HttpOnly`, `SameSite`
   cookie scoped to `/api` (`Secure` is forced in staging/production). Refresh
@@ -96,8 +104,11 @@ app/main.py (app factory, middleware, health, static mount)
   `VendorUser`, `CustomerUser`, `SuperAdminUser`) live in
   `app/core/security/dependencies.py`; sessions can be listed and revoked.
 - `app/core/config/settings.py` validates environment variables and derived
-  URLs. In production it rejects placeholder secrets, wildcard CORS/hosts, and
-  `DEBUG=true`. `/docs`, `/redoc`, and `/openapi.json` are disabled in
+  URLs. In production it rejects placeholder secrets, wildcard CORS/hosts,
+  `DEBUG=true`, and `EXPOSE_TRACEBACKS=true` (also rejected in staging). The
+  unhandled-exception handler logs full tracebacks server-side and only returns
+  a traceback in the 500 envelope when `EXPOSE_TRACEBACKS=true` in
+  `development`/`test`. `/docs`, `/redoc`, and `/openapi.json` are disabled in
   production unless `DOCS_ENABLED=true`.
 - `scripts/verify_backend.py` checks ORM mapper configuration, unique OpenAPI
   operation IDs, and that API modules do not import heavyweight ML libraries.
@@ -112,7 +123,8 @@ PostgreSQL:
 - Categories, products, product images, product variants, inventory per
   variant, inventory transactions, reviews, wishlist items.
 - Carts and cart items, coupons, orders, order items, per-vendor order
-  fulfillments, payments, shipments.
+  fulfillments, payments, payment webhook idempotency events
+  (`payment_webhook_events`, unique on `(provider, event_id)`), shipments.
 - Analytics behavior events and chatbot conversations.
 
 Runtime uses `settings.ASYNC_DATABASE_URL` (`postgresql+asyncpg://...`);
@@ -143,6 +155,11 @@ Alembic uses `settings.SYNC_DATABASE_URL` (`postgresql+psycopg://...`) in
   settings are backend-only; PayPal and ABA PayWay default to sandbox hosts
   based on `PAYPAL_MODE` / `ABA_PAYWAY_MODE` with optional base URL overrides.
   Stripe is imported lazily so the rest of the API and ML image stay light.
+  Stripe and ABA PayWay webhook deliveries are signature-verified first, then
+  claimed in `payment_webhook_events` inside the request transaction (Stripe
+  event ID with payload-hash fallback; ABA `tran_id`). Duplicate claims return
+  a safe `200` replay response with `"duplicate": true`, while processing
+  failures roll back the claim so provider retries can be handled normally.
 
 ## 4. Frontend architecture
 

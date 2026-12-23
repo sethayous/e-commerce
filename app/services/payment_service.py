@@ -32,6 +32,7 @@ from app.models.orders.order import Order
 from app.models.payments.payment import Payment
 from app.repositories.order_repository import OrderRepository
 from app.repositories.payment_repository import PaymentRepository
+from app.repositories.payment_webhook_repository import PaymentWebhookEventRepository
 from app.services.common import money
 
 stripe: Any
@@ -839,7 +840,20 @@ class PaymentService:
     def __init__(self, db: AsyncSession) -> None:
         self._db = db
         self._payments = PaymentRepository(db)
+        self._webhook_events = PaymentWebhookEventRepository(db)
         self._orders = OrderRepository(db)
+
+    async def _claim_webhook(
+        self,
+        provider: PaymentProvider,
+        event_id: str,
+        event_type: str | None,
+    ) -> bool:
+        return await self._webhook_events.claim(
+            provider=provider.value,
+            event_id=event_id[:255],
+            event_type=event_type[:100] if event_type else None,
+        )
 
     @staticmethod
     def _charge_request(
@@ -1124,7 +1138,17 @@ class PaymentService:
         event = await gateway.verify_webhook(payload, signature)
 
         if normalized == PaymentProvider.STRIPE:
-            event_type = str(event.get("type", ""))
+            event_type = str(event.get("type", "")).strip()
+            event_id = str(event.get("id") or "").strip() or (
+                f"payload-sha256:{hashlib.sha256(payload).hexdigest()}"
+            )
+            if not await self._claim_webhook(normalized, event_id, event_type):
+                logger.info("Ignoring duplicate Stripe webhook %s", event_id)
+                return {
+                    "received": True,
+                    "event_type": event_type,
+                    "duplicate": True,
+                }
             session = (event.get("data") or {}).get("object") or {}
             session_id = str(session.get("id", ""))
             if (
@@ -1161,9 +1185,13 @@ class PaymentService:
             return {"received": True, "event_type": event_type}
 
         if normalized == PaymentProvider.ABA_PAYWAY:
-            tran_id = str(event.get("tran_id", ""))
+            tran_id = str(event.get("tran_id", "")).strip()
             if not tran_id:
                 raise PaymentException("ABA PayWay callback is missing tran_id")
+            event_type = str(event.get("status", "")).strip() or "callback"
+            if not await self._claim_webhook(normalized, tran_id, event_type):
+                logger.info("Ignoring duplicate ABA PayWay webhook for %s", tran_id)
+                return {"received": True, "tran_id": tran_id, "duplicate": True}
             payment = await self._payments.get_by_provider_payment_id(
                 normalized, tran_id
             )

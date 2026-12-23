@@ -95,6 +95,7 @@ def create_app() -> FastAPI:
             RateLimitMiddleware,
             max_requests=settings.RATE_LIMIT_REQUESTS,
             window_seconds=settings.RATE_LIMIT_PERIOD,
+            trusted_proxies=settings.TRUSTED_PROXIES,
         )
     app.add_middleware(RequestContextMiddleware)
     app.add_middleware(
