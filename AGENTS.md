@@ -65,7 +65,7 @@ Use these (from `.python-version`, requirements, and CI/Dockerfiles):
 | `alembic/env.py` | Uses `settings.SYNC_DATABASE_URL` and `Base.metadata` |
 | `docs/ARCHITECTURE.md` | Current architecture, data model, frontend, ML, and delivery guide |
 | `frontend/next.config.ts` | Standalone output and `/api/*`, `/static/*` rewrites |
-| `frontend/src/lib/api/client.ts` | Shared browser/server HTTP client and auth token handling |
+| `frontend/src/lib/api/client.ts` | Shared browser/server HTTP client; memory-only access token, HttpOnly cookie refresh, retry-on-401 |
 | `frontend/AGENTS.md` | Mandatory Next.js 16 agent rule: read relevant docs in `frontend/node_modules/next/dist/docs/` before frontend changes |
 | `.github/workflows/ci.yml` | CI jobs and triggers |
 | `.github/workflows/cd.yml` | GHCR build/publish and SSH deployment workflow |
@@ -91,7 +91,7 @@ docker compose up -d --build
 `.env.example`:
 
 ```env
-BACKEND_CORS_ORIGINS='["http://localhost:3000","http://localhost:8000"]'
+BACKEND_CORS_ORIGINS='["http://localhost:3000","http://localhost:8000","http://127.0.0.1:3000","http://127.0.0.1:8000"]'
 ALLOWED_HOSTS='["localhost","127.0.0.1","10.0.2.2","host.docker.internal","api","testserver"]'
 ```
 

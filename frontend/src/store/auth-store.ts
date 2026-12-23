@@ -6,8 +6,8 @@ import { api } from "@/src/lib/api";
 import {
   ApiError,
   clearAuthTokens,
-  hasStoredAccessToken,
-  hydrateAuthTokens,
+  getAccessToken,
+  refreshAccessToken,
 } from "@/src/lib/api/client";
 import type {
   LoginRequest,
@@ -92,12 +92,12 @@ export const useAuthStore = create<AuthState>()(
       },
 
       fetchMe: async () => {
-        hydrateAuthTokens();
-        if (!hasStoredAccessToken()) {
-          set({ user: null });
-          return;
-        }
         try {
+          // Access tokens are memory-only, so a full reload restores them from
+          // the HttpOnly refresh cookie before fetching the current account.
+          if (!getAccessToken()) {
+            await refreshAccessToken();
+          }
           const user = await api.auth.me();
           set({ user, error: null });
         } catch (error) {
@@ -127,10 +127,9 @@ export const useAuthStore = create<AuthState>()(
       storage: createJSONStorage(() => localStorage),
       partialize: (state) => ({ user: state.user }),
       onRehydrateStorage: () => (state) => {
-        hydrateAuthTokens();
         state?.setHasHydrated(true);
-        if (hasStoredAccessToken()) {
-          void state?.fetchMe();
+        if (state?.user) {
+          void state.fetchMe();
         }
       },
     },

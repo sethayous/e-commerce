@@ -229,7 +229,13 @@ Required changes:
   HTTPS. Use `SITE_ADDRESS=:80` only for plain-HTTP testing by IP or when
   another TLS terminator sits in front.
 - `FRONTEND_URL` and `BACKEND_URL`: `https://your-domain` (or `http://...` for
-  an HTTP test).
+  an HTTP test). These origins, together with `BACKEND_CORS_ORIGINS`, are
+  trusted for cookie-authenticated login/refresh/logout requests; a mismatched
+  frontend origin returns `403`.
+- `REFRESH_COOKIE_SECURE=true` (forced automatically in production) keeps the
+  refresh-token cookie HTTPS-only. The cookie is `HttpOnly`, `SameSite=lax`,
+  scoped to `/api`, and survives the Next.js `/api` rewrite without exposing
+  the token to browser JavaScript.
 - `BACKEND_CORS_ORIGINS` and `ALLOWED_HOSTS`: single-quoted JSON arrays. Keep
   `localhost`, `127.0.0.1`, and `api` in `ALLOWED_HOSTS` so container health
   checks and internal requests work, and add your public domain:

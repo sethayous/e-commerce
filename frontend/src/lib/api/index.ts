@@ -1,9 +1,11 @@
 export {
   ApiError,
   clearAuthTokens,
-  hydrateAuthTokens,
+  clearLegacyAuthStorage,
+  getAccessToken,
+  refreshAccessToken,
   resolveMediaUrl,
-  setAuthTokens,
+  setAccessToken,
 } from "./client";
 
 import { adminApi } from "./admin";

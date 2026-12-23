@@ -48,7 +48,7 @@ List-valued settings must stay single-quoted JSON arrays (Docker Compose
 strips the outer quotes before passing them to the container):
 
 ```env
-BACKEND_CORS_ORIGINS='["http://localhost:3000","http://localhost:8000"]'
+BACKEND_CORS_ORIGINS='["http://localhost:3000","http://localhost:8000","http://127.0.0.1:3000","http://127.0.0.1:8000"]'
 ALLOWED_HOSTS='["localhost","127.0.0.1","10.0.2.2","host.docker.internal","api","testserver"]'
 ```
 

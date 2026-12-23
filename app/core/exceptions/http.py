@@ -47,6 +47,13 @@ class UnauthorizedException(AppException):
         super().__init__(message=message, status_code=status.HTTP_401_UNAUTHORIZED)
 
 
+class RefreshTokenReuseException(UnauthorizedException):
+    """Malformed or already-rotated refresh token was replayed."""
+
+    def __init__(self) -> None:
+        super().__init__("Invalid or revoked refresh token")
+
+
 class ForbiddenException(AppException):
     error_code = "FORBIDDEN"
 

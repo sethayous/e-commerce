@@ -3,7 +3,6 @@ from .analytics import BehaviorEventCreateRequest, BehaviorEventResponse
 from .auth import (
     AuthResponse,
     LoginRequest,
-    RefreshRequest,
     RegisterRequest,
     TokenResponse,
 )
@@ -74,7 +73,6 @@ __all__ = [
     "BehaviorEventResponse",
     "AuthResponse",
     "LoginRequest",
-    "RefreshRequest",
     "RegisterRequest",
     "TokenResponse",
     "UserResponse",

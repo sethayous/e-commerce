@@ -5,7 +5,9 @@ export {
   api,
   ApiError,
   clearAuthTokens as clearTokens,
-  hydrateAuthTokens as hydrateTokens,
+  clearLegacyAuthStorage,
+  getAccessToken as getToken,
+  refreshAccessToken,
   resolveMediaUrl,
-  setAuthTokens as setTokens,
+  setAccessToken as setToken,
 } from "./api";
