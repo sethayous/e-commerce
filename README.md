@@ -280,6 +280,23 @@ docs/             # architecture, deployment, seed image credits
   forced in staging/production). Browser requests must come from an origin in
   `BACKEND_CORS_ORIGINS`, and the host must be listed in `ALLOWED_HOSTS`. Use
   the same hostname (`localhost` or `127.0.0.1`) consistently in the browser.
+- Rate limiting keys on the resolved client IP and sends `Retry-After` and
+  `X-RateLimit-*` headers on limited responses. `X-Forwarded-For` is ignored
+  unless the direct peer is listed in `TRUSTED_PROXIES` (single-quoted JSON
+  array of IPs/CIDRs); the forwarding chain is resolved right-to-left so
+  client-supplied prefixes cannot spoof the address. Leave `TRUSTED_PROXIES`
+  empty when clients connect directly to the API. Stripe and ABA PayWay webhook
+  endpoints are exempt from rate limiting.
+- Unexpected `500` responses return a generic error envelope and never include
+  tracebacks unless `EXPOSE_TRACEBACKS=true` in `APP_ENV=development` or
+  `APP_ENV=test`. `DEBUG` does not expose response tracebacks, and startup
+  rejects `EXPOSE_TRACEBACKS=true` in staging/production. Stack traces remain in
+  server logs.
+- Stripe and ABA PayWay webhook deliveries are deduplicated persistently in
+  `payment_webhook_events` (Stripe event ID, with a payload-hash fallback, or
+  ABA `tran_id`) after signature verification. Replayed deliveries return
+  `200` with `"duplicate": true`; the claim commits atomically with payment
+  updates so failed processing rolls back the claim and provider retries work.
 - Payment credentials (`STRIPE_*`, `PAYPAL_*`, `ABA_PAYWAY_*`) are backend-only
   and empty by default. PayPal and ABA PayWay default to sandbox hosts unless
   `PAYPAL_MODE=live` / `ABA_PAYWAY_MODE=live`; the optional `*_BASE_URL` values

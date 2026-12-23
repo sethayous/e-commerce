@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from functools import lru_cache
+from ipaddress import ip_network
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
@@ -75,7 +76,11 @@ class Settings(BaseSettings):
     ENABLE_RATE_LIMITING: bool = True
     RATE_LIMIT_REQUESTS: int = Field(default=100, gt=0)
     RATE_LIMIT_PERIOD: int = Field(default=60, gt=0)
+    # Only peers in these IP/CIDR ranges may supply X-Forwarded-For.
+    TRUSTED_PROXIES: CsvList = []
     ENABLE_SECURITY_HEADERS: bool = True
+    # Return stack traces in 500 responses only when explicitly opted in locally.
+    EXPOSE_TRACEBACKS: bool = False
 
     # Database
     POSTGRES_HOST: str = "localhost"
@@ -243,6 +248,18 @@ class Settings(BaseSettings):
             raise ValueError("REFRESH_COOKIE_NAME must not be empty")
         if not self.REFRESH_COOKIE_PATH.startswith("/"):
             raise ValueError("REFRESH_COOKIE_PATH must start with '/'")
+        for proxy in self.TRUSTED_PROXIES:
+            try:
+                ip_network(proxy, strict=False)
+            except ValueError as exc:
+                raise ValueError(
+                    "TRUSTED_PROXIES entries must be IP addresses or CIDR ranges: "
+                    f"{proxy!r}"
+                ) from exc
+        if self.EXPOSE_TRACEBACKS and self.APP_ENV in {"staging", "production"}:
+            raise ValueError(
+                "EXPOSE_TRACEBACKS must be disabled in staging and production"
+            )
         if self.APP_ENV == "production":
             lowered = secret.lower()
             if any(

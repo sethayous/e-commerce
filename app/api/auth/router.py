@@ -12,6 +12,7 @@ from app.core.exceptions.http import (
     RefreshTokenReuseException,
     UnauthorizedException,
 )
+from app.core.security.client_ip import resolve_client_ip
 from app.core.security.cookies import clear_refresh_cookie, set_refresh_cookie
 from app.core.security.dependencies import CurrentUser
 from app.core.security.origin import enforce_trusted_origin
@@ -24,10 +25,8 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 
 def _client_ip(request: Request) -> str | None:
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",", 1)[0].strip()
-    return request.client.host if request.client else None
+    value = resolve_client_ip(request, settings.TRUSTED_PROXIES)
+    return None if value == "unknown" else value
 
 
 def _token_response(tokens: TokenPair) -> TokenResponse:

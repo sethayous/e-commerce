@@ -43,6 +43,7 @@ from .notifications.push_device import PushNotificationDevice
 # Payments
 from .payments.payment import Payment
 from .payments.saved_payment_method import SavedPaymentMethod
+from .payments.webhook_event import PaymentWebhookEvent
 
 # Shipping
 from .shipping.shipment import Shipment
@@ -66,6 +67,7 @@ __all__ = [
     "OrderFulfillment",
     "OrderItem",
     "Payment",
+    "PaymentWebhookEvent",
     "SavedPaymentMethod",
     "PushNotificationDevice",
     "Shipment",

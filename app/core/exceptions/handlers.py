@@ -79,10 +79,22 @@ def register_exception_handlers(app: FastAPI) -> None:
             exc,
             exc_info=True,
         )
-        detail = traceback.format_exc() if settings.DEBUG else {}
+        include_traceback = (
+            settings.EXPOSE_TRACEBACKS
+            and settings.APP_ENV in {"development", "test"}
+        )
+        details = (
+            {
+                "traceback": "".join(
+                    traceback.format_exception(type(exc), exc, exc.__traceback__)
+                )
+            }
+            if include_traceback
+            else {}
+        )
         return _error_response(
             code="INTERNAL_SERVER_ERROR",
             message="An unexpected error occurred",
-            details=detail,
+            details=details,
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
