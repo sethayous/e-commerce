@@ -32,6 +32,48 @@ Backend request flow: `app/api/<domain>/router.py` → `app/services/` →
 request/response models live in `app/schemas/`; action-specific contracts that
 do not map 1:1 to ORM tables live in `app/api/contracts.py`.
 
+## Required agent workflow
+
+Follow this sequence for every bug fix, feature, or behavioral change:
+
+1. **Study the request and current implementation.** Read the relevant
+   routers, services, repositories, models, schemas, frontend callers, tests,
+   and docs before editing. Verify the actual behavior in the repository and
+   resolve ambiguity from the code rather than guessing.
+2. **Implement the change.** Keep the diff scoped, follow the layered
+   architecture and existing patterns, and update schemas, migrations,
+   frontend types/clients, env templates, and docs together when a contract
+   changes.
+3. **Test thoroughly.** Add or update automated tests for happy paths, edge
+   cases, and regressions. Run targeted tests while iterating, then all required
+   checks: backend `ruff check app scripts`, `python scripts/verify_backend.py`,
+   and full `pytest` with coverage; frontend `npm run check` (type-check, lint,
+   test, build). Test Alembic migrations against PostgreSQL when the schema
+   changes, validate both Compose configs when infrastructure changes, and run
+   an end-to-end check for cross-layer flows when practical.
+4. **Optimize where practical.** Review query/index efficiency, unnecessary
+   serialization or network round trips, React re-renders, bundle/build impact,
+   and avoid over-engineering. Keep improvements covered by tests.
+5. **Test security.** Review authentication/authorization, input validation,
+   injection risks, secrets exposure, CORS/CSRF/cookie/origin behavior, rate
+   limits, webhook verification, upload validation, and production guardrails.
+   Add negative/security tests for sensitive changes. Never log or commit
+   credentials or tokens.
+6. **Open a PR and merge through CI/CD.** Sync with `origin/main`, create a
+   feature branch, commit only scoped changes, push the branch, and open a pull
+   request. Wait for the required CI checks `Backend (Python 3.13)` and
+   `Frontend (Node 24)` to pass. The active `main` ruleset requires a PR with 0
+   approving reviews and has no bypass actors, so agents may merge their own PR
+   after both checks pass using the GitHub API. Never push directly to `main`,
+   force-push, or bypass rules/checks. After merge, confirm the CD workflow
+   triggered by the successful CI run on `main` builds/publishes the images
+   (and deploys when SSH secrets are configured).
+7. **Align `README.md` after the change.** Whenever setup, configuration,
+   running, testing, or demo behavior changes, update/rewrite `README.md` so it
+   accurately explains how to set up, run, and demo the project. Verify commands
+   and credentials against the actual repository before committing; docs-only
+   updates follow the same branch → PR → CI → merge workflow.
+
 ### Canonical versions
 
 Use these (from `.python-version`, requirements, and CI/Dockerfiles):
@@ -213,9 +255,12 @@ API up and review the diff when backend schemas change.
 
 CI triggers on push/PR to `main`, `laptop`, `desktop`, and manual
 `workflow_dispatch`. The two CI jobs are `Backend (Python 3.13)` and
-`Frontend (Node 24)`; both must pass for a change to be mergeable. `main`
-requires pull requests with 1 approving review; do not force-push or bypass
-review.
+`Frontend (Node 24)`; both are required status checks in the active `main`
+ruleset. The ruleset targets the default branch, requires a pull request (0
+approving reviews), allows merge/squash/rebase, blocks deletion and
+non-fast-forward pushes, and has no bypass actors. Agents must open a PR and
+merge only after both checks pass; never push directly to `main`, force-push,
+or bypass the ruleset.
 
 CD triggers via `workflow_run` after a successful CI run on a `main` push, or
 manually (`workflow_dispatch` with optional `ref`). Manual runs verify the
@@ -267,6 +312,9 @@ Key routing/contract rules for production:
   `docker compose --env-file .env.production.example -f docker-compose.prod.yml
   config` (with a temp copy containing valid passwords), and build the affected
   image(s).
+- **Setup/demo/command change**: update `README.md` (and `AGENTS.md` if the
+  workflow or verification commands changed) so setup, run, test, and demo
+  instructions stay reproducible end to end.
 
 ## Guardrails
 
@@ -279,6 +327,9 @@ Key routing/contract rules for production:
   production data (`seed_all.py --reset`, `docker compose down -v`,
   `alembic downgrade`, volume deletion). Live deployment requires user-provided
   server access/secrets.
+- Never push directly to `main`, rewrite shared history, force-push, or merge a
+  PR with failing/pending required checks. Use a feature branch, PR, and the
+  CI/CD pipeline; delete merged branches when finished.
 - Keep `scripts/*.sh` and Dockerfiles LF; `.gitattributes` enforces this. Watch
   for CRLF when editing on Windows.
 - Use `npm ci` in frontend checks/CI to honor `package-lock.json`.
