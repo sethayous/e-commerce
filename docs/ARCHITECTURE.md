@@ -92,7 +92,17 @@ app/main.py (app factory, middleware, health, static mount)
   (`app/core/security/client_ip.py`) ignores `X-Forwarded-For` unless the
   direct peer is in `TRUSTED_PROXIES` (validated IP/CIDR list); trusted chains
   are walked right-to-left so spoofed prefixes cannot change the address. The
-  same resolver records the IP address on login/refresh token sessions.
+  same resolver records the IP address on login/refresh token sessions and keys
+  failed-login throttling.
+- Failed-login throttling (`app/core/security/login_throttle.py`) keeps
+  windowed counters in Redis for a SHA-256 normalized-email key
+  (`LOGIN_MAX_FAILED_ATTEMPTS`) and client-IP key
+  (`LOGIN_IP_MAX_FAILED_ATTEMPTS`) using an atomic Lua increment script.
+  Attempts are rejected with `429`, `Retry-After`, and `Cache-Control: no-store`
+  before password verification; failures return the generic
+  `Invalid email or password` error while unknown emails still perform a dummy
+  password verification. Redis errors fail open with a warning. Successful
+  login clears the email counter but leaves the IP counter windowed.
 - Authentication uses short-lived JWT access tokens kept only in browser
   memory and rotating refresh tokens delivered in an `HttpOnly`, `SameSite`
   cookie scoped to `/api` (`Secure` is forced in staging/production). Refresh
@@ -100,9 +110,19 @@ app/main.py (app factory, middleware, health, static mount)
   rotation issues a new token in the same family, and replaying a revoked or
   rotated token revokes the entire family. Login, refresh, and logout validate
   browser `Origin`/`Referer`/Fetch Metadata against the configured frontend
-  and CORS origins. Role-based dependencies (`CurrentUser`, `AdminUser`,
-  `VendorUser`, `CustomerUser`, `SuperAdminUser`) live in
-  `app/core/security/dependencies.py`; sessions can be listed and revoked.
+  and CORS origins. Changing a password enforces the shared password policy
+  (`app/core/security/password_policy.py`), rejects reuse of the current
+  password, revokes all refresh tokens for the account, and clears the refresh
+  cookie with a `Cache-Control: no-store` response. Role-based dependencies
+  (`CurrentUser`, `AdminUser`, `VendorUser`, `CustomerUser`, `SuperAdminUser`)
+  live in `app/core/security/dependencies.py`; sessions can be listed and
+  revoked.
+- Image uploads use `app/core/security/uploads.py` to enforce JPEG/PNG/WebP
+  content types, a 5 MB limit, non-empty content, and matching magic bytes.
+  Uploads are written with safe, collision-resistant filenames and commit before
+  replaced vendor avatar/KHQR files are removed; failed writes or commits clean
+  up the new file with path-guarded deletion that only touches managed static
+  upload directories.
 - `app/core/config/settings.py` validates environment variables and derived
   URLs. In production it rejects placeholder secrets, wildcard CORS/hosts,
   `DEBUG=true`, and `EXPOSE_TRACEBACKS=true` (also rejected in staging). The
@@ -178,10 +198,16 @@ Alembic uses `settings.SYNC_DATABASE_URL` (`postgresql+psycopg://...`) in
   `401`, and purges legacy `localStorage` tokens. Browser calls use
   `NEXT_PUBLIC_API_URL=/api`; server components use runtime
   `API_URL=http://api:8000/api/v1`.
-- `frontend/next.config.ts` enables standalone output and rewrites
-  `/api/:path*` to `${API_URL}/:path*` and `/static/:path*` to the backend
-  origin's `/static/:path*`. Allowed remote image hosts include localhost,
-  Amazon S3, and Unsplash.
+- `frontend/next.config.ts` enables standalone output, disables the
+  `X-Powered-By` header, serves security headers from
+  `frontend/src/lib/security-headers.ts` (static CSP allowing self plus the
+  checkout/payment origins for Stripe, PayPal, and ABA PayWay, `nosniff`,
+  `DENY` framing, strict referrer policy, and a restrictive permissions
+  policy), and rewrites `/api/:path*` to `${API_URL}/:path*` and
+  `/static/:path*` to the backend origin's `/static/:path*`. Allowed remote
+  image hosts include localhost, Amazon S3, and Unsplash. Payment SDK script,
+  frame, connect, and form-action origins are explicitly allowlisted because
+  the CSP avoids per-request nonces to keep App Router pages static.
 - OpenAPI types in `frontend/src/types/openapi.d.ts` are regenerated with
   `npm run generate:api` against a running API.
 - Frontend tests use Vitest + jsdom (`frontend/src/__tests__/`); layout mocks
@@ -204,7 +230,11 @@ Alembic uses `settings.SYNC_DATABASE_URL` (`postgresql+psycopg://...`) in
   `/health/*`, `/docs`, `/docs/*`, `/redoc`, `/openapi.json`, `/static/*`, and
   `/api/v1`, `/api/v1/*` directly from the API. Browser `/api/*` calls (without
   `/v1`) and all other paths go to Next.js, whose rewrite adds the API version
-  prefix. Canonical API/webhook URLs use `/api/v1/...`.
+  prefix. Canonical API/webhook URLs use `/api/v1/...`. The Caddy site adds
+  HSTS (`max-age=31536000; includeSubDomains`), `X-Frame-Options: DENY`,
+  `X-Content-Type-Options: nosniff`, `Referrer-Policy`,
+  `Permissions-Policy`, and removes server/powered-by headers while preserving
+  the Next.js CSP on frontend responses.
 - **CI (`.github/workflows/ci.yml`)** runs backend checks on Python 3.13
   (`ruff`, `scripts/verify_backend.py`, `pytest` with coverage) and frontend
   checks on Node 24 (`npm ci`, type-check, lint, test, build).

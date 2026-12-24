@@ -20,11 +20,16 @@ logger = logging.getLogger(__name__)
 
 
 def _error_response(
-    code: str, message: str, details: Any = None, status_code: int = 500
+    code: str,
+    message: str,
+    details: Any = None,
+    status_code: int = 500,
+    headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     return JSONResponse(
         status_code=status_code,
         content={"error": {"code": code, "message": message, "details": details or {}}},
+        headers=headers,
     )
 
 
@@ -36,15 +41,18 @@ def register_exception_handlers(app: FastAPI) -> None:
         request: Request, exc: StarletteHTTPException
     ) -> JSONResponse:
         # Our AppException subclasses pass a dict as `detail`
+        headers = getattr(exc, "headers", None)
         if isinstance(exc.detail, dict):
             return JSONResponse(
                 status_code=exc.status_code,
                 content={"error": exc.detail},
+                headers=headers,
             )
         return _error_response(
             code="HTTP_ERROR",
             message=str(exc.detail),
             status_code=exc.status_code,
+            headers=headers,
         )
 
     @app.exception_handler(RequestValidationError)

@@ -35,6 +35,7 @@ export default function ProfilePage() {
   const hasHydrated = useHasHydrated();
   const user = useUser();
   const updateProfile = useAuthStore((state) => state.updateProfile);
+  const logout = useAuthStore((state) => state.logout);
   const [saving, setSaving] = useState(false);
   const [changingPassword, setChangingPassword] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
@@ -82,6 +83,20 @@ export default function ProfilePage() {
 
   async function handlePasswordChange(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (
+      newPassword.length < 8 ||
+      !/[A-Z]/.test(newPassword) ||
+      !/\d/.test(newPassword)
+    ) {
+      toast.error(
+        "New password must be at least 8 characters and include an uppercase letter and a digit",
+      );
+      return;
+    }
+    if (newPassword === currentPassword) {
+      toast.error("New password must be different from the current password");
+      return;
+    }
     setChangingPassword(true);
     try {
       await api.users.changePassword({
@@ -90,7 +105,8 @@ export default function ProfilePage() {
       });
       setCurrentPassword("");
       setNewPassword("");
-      toast.success("Password changed successfully");
+      toast.success("Password changed. Please sign in again.");
+      await logout();
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : "Failed to change password",
@@ -190,9 +206,13 @@ export default function ProfilePage() {
             </label>
             <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
               New password
-              <input type="password" required minLength={8} maxLength={128} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} autoComplete="new-password" className="mt-1 w-full rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 dark:border-gray-700 dark:bg-gray-800" />
+              <input type="password" required minLength={8} maxLength={128} placeholder="8+ chars, uppercase, digit" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} autoComplete="new-password" className="mt-1 w-full rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 dark:border-gray-700 dark:bg-gray-800" />
             </label>
           </div>
+          <p className="text-xs text-gray-400">
+            Use at least 8 characters with an uppercase letter and a digit.
+            Changing your password signs out all sessions.
+          </p>
           <div className="flex justify-end">
             <button disabled={changingPassword} className="rounded-xl bg-gray-900 px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50 dark:bg-white dark:text-gray-900">
               {changingPassword ? "Changing…" : "Change password"}

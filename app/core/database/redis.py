@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import time
 import uuid
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Sequence
 from typing import Any, cast
 
 import redis.asyncio as aioredis
@@ -33,6 +33,26 @@ redis.call('ZADD', key, now, member)
 count = count + 1
 redis.call('EXPIRE', key, ttl)
 return {1, max_requests - count}
+"""
+
+_LOGIN_FAILURE_RECORD_SCRIPT = """
+local window = tonumber(ARGV[1])
+local result = {}
+for i = 1, #KEYS do
+    local key = KEYS[i]
+    local count = redis.call('INCR', key)
+    if count == 1 then
+        redis.call('EXPIRE', key, window)
+    end
+    local ttl = redis.call('TTL', key)
+    if ttl < 0 then
+        redis.call('EXPIRE', key, window)
+        ttl = window
+    end
+    result[#result + 1] = count
+    result[#result + 1] = ttl
+end
+return result
 """
 
 
@@ -95,3 +115,44 @@ async def check_rate_limit(
     allowed = bool(int(result[0]))
     remaining = int(result[1])
     return allowed, remaining
+
+
+async def get_login_failure(key: str) -> tuple[int, int]:
+    """Return ``(failed_attempt_count, ttl_seconds)`` for a throttle key."""
+    client = await get_redis()
+    async with client.pipeline(transaction=False) as pipe:
+        pipe.get(key)
+        pipe.ttl(key)
+        count_raw, ttl_raw = await pipe.execute()
+    return int(count_raw or 0), max(0, int(ttl_raw or 0))
+
+
+async def record_login_failures(
+    keys: Sequence[str],
+    window_seconds: int,
+) -> list[tuple[int, int]]:
+    """Atomically increment failure counters and return ``(count, ttl)`` pairs."""
+    if not keys:
+        return []
+    client = await get_redis()
+    raw = await cast(
+        Awaitable[Any],
+        client.eval(
+            _LOGIN_FAILURE_RECORD_SCRIPT,
+            len(keys),
+            *keys,
+            str(window_seconds),
+        ),
+    )
+    return [
+        (int(raw[index]), max(0, int(raw[index + 1])))
+        for index in range(0, len(raw) - 1, 2)
+    ]
+
+
+async def clear_login_failures(keys: Sequence[str]) -> None:
+    """Delete the given failed-login counter keys."""
+    if not keys:
+        return
+    client = await get_redis()
+    await client.delete(*keys)

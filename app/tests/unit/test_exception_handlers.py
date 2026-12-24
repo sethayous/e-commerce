@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from app.core.config.settings import Settings, settings
 from app.core.exceptions.handlers import register_exception_handlers
+from app.core.exceptions.http import RateLimitException
 
 
 def _boom_app() -> FastAPI:
@@ -19,6 +20,10 @@ def _boom_app() -> FastAPI:
     async def boom() -> None:
         raise RuntimeError("sensitive internal failure detail")
 
+    @app.get("/throttled")
+    async def throttled() -> None:
+        raise RateLimitException("Slow down", retry_after=42)
+
     return app
 
 
@@ -27,6 +32,21 @@ async def _get_boom() -> tuple[int, dict]:
     async with AsyncClient(transport=transport, base_url="http://testserver") as client:
         response = await client.get("/boom")
     return response.status_code, response.json()
+
+
+class TestRateLimitHeaders:
+    @pytest.mark.asyncio
+    async def test_app_exception_headers_are_preserved(self):
+        transport = ASGITransport(app=_boom_app())
+        async with AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as client:
+            response = await client.get("/throttled")
+
+        assert response.status_code == 429
+        assert response.headers["retry-after"] == "42"
+        assert response.json()["error"]["code"] == "RATE_LIMIT_EXCEEDED"
+        assert response.json()["error"]["message"] == "Slow down"
 
 
 class TestTracebackExposure:

@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config.settings import settings
 from app.core.database.session import get_db
 from app.core.exceptions.http import (
+    RateLimitException,
     RefreshTokenReuseException,
     UnauthorizedException,
 )
@@ -37,13 +38,19 @@ def _token_response(tokens: TokenPair) -> TokenResponse:
     )
 
 
-def _auth_error_response(exc: UnauthorizedException) -> JSONResponse:
+def _auth_error_response(
+    exc: UnauthorizedException | RateLimitException,
+    *,
+    clear_cookie: bool = True,
+) -> JSONResponse:
     response = JSONResponse(
         status_code=exc.status_code,
         content={"error": exc.detail},
+        headers=exc.headers,
     )
     response.headers["Cache-Control"] = "no-store"
-    clear_refresh_cookie(response)
+    if clear_cookie:
+        clear_refresh_cookie(response)
     return response
 
 
@@ -62,11 +69,14 @@ async def login(
     db: AsyncSession = Depends(get_db),
 ):
     enforce_trusted_origin(request)
-    tokens = await AuthService(db).login(
-        payload,
-        user_agent=request.headers.get("user-agent"),
-        ip_address=_client_ip(request),
-    )
+    try:
+        tokens = await AuthService(db).login(
+            payload,
+            user_agent=request.headers.get("user-agent"),
+            ip_address=_client_ip(request),
+        )
+    except (UnauthorizedException, RateLimitException) as exc:
+        return _auth_error_response(exc, clear_cookie=False)
     set_refresh_cookie(response, tokens.refresh_token)
     response.headers["Cache-Control"] = "no-store"
     return _token_response(tokens)

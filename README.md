@@ -287,6 +287,33 @@ docs/             # architecture, deployment, seed image credits
   client-supplied prefixes cannot spoof the address. Leave `TRUSTED_PROXIES`
   empty when clients connect directly to the API. Stripe and ABA PayWay webhook
   endpoints are exempt from rate limiting.
+- Failed-login throttling is enabled by default (`LOGIN_THROTTLE_ENABLED=true`)
+  and tracks failures in Redis by normalized email hash
+  (`LOGIN_MAX_FAILED_ATTEMPTS=5`) and resolved client IP
+  (`LOGIN_IP_MAX_FAILED_ATTEMPTS=20`) within
+  `LOGIN_FAILED_WINDOW_SECONDS=900`. Throttled logins return `429` with
+  `Retry-After` and `Cache-Control: no-store`; bad credentials always return the
+  generic `Invalid email or password` error and unknown emails still run a dummy
+  password verification. The check fails open with a warning if Redis is
+  unavailable. Successful login clears only the email counter so the IP-wide
+  guessing budget remains windowed.
+- Password changes require the current password and a new 8–128 character
+  password with an uppercase letter and a digit that differs from the current
+  one. Changing the password revokes every refresh token for the account, clears
+  the refresh cookie with `Max-Age=0`, and marks the response `no-store`; the
+  profile page signs the user out to authenticate again.
+- Product, store avatar, and ABA KHQR uploads accept JPEG, PNG, or WebP files up
+  to 5 MB after validating both the declared content type and file magic bytes.
+  Upload rows commit explicitly before replaced vendor avatar/KHQR files are
+  removed, and newly written files are cleaned up if the database write or
+  commit fails.
+- Next.js serves a static Content Security Policy and baseline browser headers
+  (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
+  `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`) and
+  hides `X-Powered-By`. The CSP restricts defaults to self while allowing the
+  Stripe, PayPal, and ABA PayWay origins used by checkout (development adds
+  `'unsafe-eval'` and websockets). Production Caddy adds HSTS and matching
+  global headers while leaving the Next.js CSP intact.
 - Unexpected `500` responses return a generic error envelope and never include
   tracebacks unless `EXPOSE_TRACEBACKS=true` in `APP_ENV=development` or
   `APP_ENV=test`. `DEBUG` does not expose response tracebacks, and startup

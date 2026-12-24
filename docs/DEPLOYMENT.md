@@ -242,6 +242,19 @@ Required changes:
   to the API and only Caddy publishes public ports. Narrow this to your
   deployed Docker subnet if you configure one explicitly; never expose the API
   port publicly or trust a range that includes untrusted clients.
+- `LOGIN_THROTTLE_ENABLED=true` enables Redis-backed failed-login throttling;
+  defaults are 5 failures per normalized email and 20 per resolved client IP
+  within `LOGIN_FAILED_WINDOW_SECONDS=900`. Throttled requests receive `429`
+  with `Retry-After`. The check fails open if Redis is unavailable, so monitor
+  Redis health in production.
+- Browser security headers come from Next.js (static CSP, `X-Frame-Options`,
+  `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, no
+  `X-Powered-By`) plus Caddy's global HSTS/header block. If you place another
+  reverse proxy or CDN in front, preserve those headers and avoid introducing a
+  second conflicting CSP; keep the deploy templates' `TRUSTED_PROXIES` ranges
+  aligned with the actual proxy network. Uploaded images are validated as
+  JPEG/PNG/WebP up to 5 MB before storage; replaced vendor avatar/KHQR files
+  are removed only after the database transaction commits.
 - `EXPOSE_TRACEBACKS=false`: stack traces are always logged server-side, but
   returned in `500` responses only when this is explicitly enabled in
   `development`/`test`. Startup rejects `true` in staging/production.

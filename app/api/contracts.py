@@ -20,6 +20,7 @@ from pydantic import (
     model_validator,
 )
 
+from app.core.security.password_policy import validate_password_strength
 from app.models.enums.order import OrderStatus
 from app.models.enums.payment import PaymentProvider, PaymentStatus
 
@@ -37,8 +38,13 @@ class ProfileUpdateRequest(BaseModel):
 
 
 class ChangePasswordRequest(BaseModel):
-    current_password: str
+    current_password: str = Field(min_length=1, max_length=128)
     new_password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def validate_new_password(cls, value: str) -> str:
+        return validate_password_strength(value)
 
 
 class CartQuantityRequest(BaseModel):
@@ -163,11 +169,7 @@ class CreateVendorRequest(BaseModel):
     @field_validator("password")
     @classmethod
     def validate_password(cls, value: str) -> str:
-        if not any(character.isupper() for character in value):
-            raise ValueError("Password must contain at least one uppercase letter")
-        if not any(character.isdigit() for character in value):
-            raise ValueError("Password must contain at least one digit")
-        return value
+        return validate_password_strength(value)
 
 
 class VendorStatusRequest(BaseModel):

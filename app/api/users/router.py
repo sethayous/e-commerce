@@ -2,11 +2,12 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.contracts import ChangePasswordRequest, ProfileUpdateRequest
 from app.core.database.session import get_db
+from app.core.security.cookies import clear_refresh_cookie
 from app.core.security.dependencies import CurrentUser, CustomerUser
 from app.schemas.address import (
     AddressCreateRequest,
@@ -48,6 +49,7 @@ async def update_profile(
 async def change_password(
     payload: ChangePasswordRequest,
     current_user: CurrentUser,
+    response: Response,
     db: AsyncSession = Depends(get_db),
 ) -> None:
     await UserService(db).change_password(
@@ -55,6 +57,8 @@ async def change_password(
         payload.current_password,
         payload.new_password,
     )
+    clear_refresh_cookie(response)
+    response.headers["Cache-Control"] = "no-store"
 
 
 @router.get("/me/addresses", response_model=list[AddressResponse])

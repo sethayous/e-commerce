@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import uuid
 from decimal import Decimal
 from pathlib import Path
 from uuid import UUID
@@ -21,6 +20,7 @@ from app.core.config.paths import PRODUCT_UPLOAD_DIR
 from app.core.database.session import get_db
 from app.core.exceptions.http import ValidationException
 from app.core.security.dependencies import VendorUser
+from app.core.security.uploads import save_image_upload
 from app.schemas.common import PaginatedResponse
 from app.schemas.product import (
     ProductCreateRequest,
@@ -37,12 +37,6 @@ from app.services.product_service import ProductService
 from app.services.product_variant_service import ProductVariantService
 
 router = APIRouter(prefix="/products", tags=["Products"])
-_ALLOWED_IMAGE_TYPES = {
-    "image/jpeg": ".jpg",
-    "image/png": ".png",
-    "image/webp": ".webp",
-}
-_MAX_IMAGE_BYTES = 5 * 1024 * 1024
 
 
 @router.get("", response_model=PaginatedResponse[ProductListItem])
@@ -203,19 +197,17 @@ async def upload_image(
     sort_order: int = Form(default=0, ge=0),
     db: AsyncSession = Depends(get_db),
 ):
-    extension = _ALLOWED_IMAGE_TYPES.get(file.content_type or "")
-    if extension is None:
-        raise ValidationException("Only JPEG, PNG, and WebP images are supported")
-    content = await file.read(_MAX_IMAGE_BYTES + 1)
-    if len(content) > _MAX_IMAGE_BYTES:
-        raise ValidationException("Product images cannot exceed 5 MB")
-    upload_dir = Path(PRODUCT_UPLOAD_DIR)
-    upload_dir.mkdir(parents=True, exist_ok=True)
-    filename = f"{product_id}_{uuid.uuid4().hex}{extension}"
-    destination = upload_dir / filename
-    destination.write_bytes(content)
     try:
-        return await ProductImageService(db).add(
+        destination, filename = await save_image_upload(
+            file,
+            Path(PRODUCT_UPLOAD_DIR),
+            str(product_id),
+            label="Product images",
+        )
+    finally:
+        await file.close()
+    try:
+        created = await ProductImageService(db).add(
             product_id,
             url=f"/static/products/{filename}",
             actor=current_user,
@@ -223,11 +215,13 @@ async def upload_image(
             sort_order=sort_order,
             is_primary=is_primary,
         )
+        # Commit before returning so the stored file always has a matching
+        # database row; failures above clean up the uploaded file.
+        await db.commit()
+        return created
     except Exception:
         destination.unlink(missing_ok=True)
         raise
-    finally:
-        await file.close()
 
 
 @router.patch("/images/{image_id}", response_model=ProductImageResponse)
