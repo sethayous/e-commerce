@@ -76,6 +76,11 @@ class Settings(BaseSettings):
     ENABLE_RATE_LIMITING: bool = True
     RATE_LIMIT_REQUESTS: int = Field(default=100, gt=0)
     RATE_LIMIT_PERIOD: int = Field(default=60, gt=0)
+    # Redis-backed failed-login throttling (fails open if Redis is unavailable).
+    LOGIN_THROTTLE_ENABLED: bool = True
+    LOGIN_MAX_FAILED_ATTEMPTS: int = Field(default=5, ge=1, le=100)
+    LOGIN_IP_MAX_FAILED_ATTEMPTS: int = Field(default=20, ge=1, le=1000)
+    LOGIN_FAILED_WINDOW_SECONDS: int = Field(default=900, ge=30, le=86400)
     # Only peers in these IP/CIDR ranges may supply X-Forwarded-For.
     TRUSTED_PROXIES: CsvList = []
     ENABLE_SECURITY_HEADERS: bool = True

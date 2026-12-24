@@ -13,10 +13,12 @@ from app.core.exceptions.http import (
     NotFoundException,
     ValidationException,
 )
+from app.core.security.password_policy import validate_password_strength
 from app.core.security.tokens import hash_password, verify_password
 from app.models.auth.user import User
 from app.models.enums.user import UserRole
 from app.repositories.base import PageResult
+from app.repositories.refresh_token_repository import RefreshTokenRepository
 from app.repositories.user_repository import UserRepository
 
 
@@ -27,6 +29,7 @@ class UserService:
 
     def __init__(self, db: AsyncSession) -> None:
         self._users = UserRepository(db)
+        self._tokens = RefreshTokenRepository(db)
 
     async def get_profile(self, user_id: UUID) -> User:
         user = await self._users.get_with_profile(user_id)
@@ -63,16 +66,23 @@ class UserService:
         current_password: str,
         new_password: str,
     ) -> None:
-        if len(new_password) < 8:
-            raise ValidationException("New password must contain at least 8 characters")
+        try:
+            validate_password_strength(new_password)
+        except ValueError as exc:
+            raise ValidationException(str(exc)) from exc
         user = await self._users.get_or_raise(user_id)
         if not verify_password(current_password, user.hashed_password):
             raise ValidationException("Current password is incorrect")
+        if new_password == current_password:
+            raise ValidationException(
+                "New password must be different from the current password"
+            )
         await self._users.update(
             user,
             hashed_password=hash_password(new_password),
             refresh=False,
         )
+        await self._tokens.revoke_all_for_user(user_id)
 
     async def set_active(self, user_id: UUID, is_active: bool) -> User:
         user = await self._users.get_or_raise(user_id)

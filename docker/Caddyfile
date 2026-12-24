@@ -23,7 +23,13 @@
 
 	header {
 		-Server
+		-X-Powered-By
 		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
 		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		# Sent on every HTTPS deployment (Caddy issues TLS for domain site
+		# addresses). Browsers ignore HSTS over plain HTTP test requests.
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 	}
 }

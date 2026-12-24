@@ -19,6 +19,7 @@ class AppException(HTTPException):
         message: str,
         status_code: int = status.HTTP_500_INTERNAL_SERVER_ERROR,
         details: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> None:
         super().__init__(
             status_code=status_code,
@@ -27,6 +28,7 @@ class AppException(HTTPException):
                 "message": message,
                 "details": details or {},
             },
+            headers=headers,
         )
 
 
@@ -104,8 +106,19 @@ class InsufficientStockException(AppException):
 class RateLimitException(AppException):
     error_code = "RATE_LIMIT_EXCEEDED"
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        message: str = "Too many requests. Please slow down.",
+        *,
+        retry_after: int | None = None,
+    ) -> None:
+        headers = (
+            {"Retry-After": str(max(1, retry_after))}
+            if retry_after is not None
+            else None
+        )
         super().__init__(
-            message="Too many requests. Please slow down.",
+            message=message,
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            headers=headers,
         )

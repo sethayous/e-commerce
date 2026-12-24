@@ -13,6 +13,7 @@ import hashlib
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -23,6 +24,12 @@ from app.core.exceptions.http import (
     ConflictException,
     RefreshTokenReuseException,
     UnauthorizedException,
+)
+from app.core.security.login_throttle import (
+    build_login_throttle_keys,
+    clear_email_failures,
+    enforce_login_throttle,
+    record_login_failure,
 )
 from app.core.security.tokens import (
     TokenType,
@@ -40,6 +47,12 @@ from app.repositories.user_repository import UserRepository
 from app.schemas.auth import LoginRequest, RegisterRequest
 
 logger = logging.getLogger(__name__)
+
+
+@lru_cache(maxsize=1)
+def _dummy_password_hash() -> str:
+    """Hash used to keep unknown-email login timing comparable to real users."""
+    return hash_password(uuid4().hex)
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,11 +127,21 @@ class AuthService:
         user_agent: str | None = None,
         ip_address: str | None = None,
     ) -> TokenPair:
-        user = await self._users.get_by_email(str(payload.email))
-        if user is None or not verify_password(payload.password, user.hashed_password):
+        normalized_email = str(payload.email).strip().lower()
+        throttle_keys = build_login_throttle_keys(normalized_email, ip_address)
+        await enforce_login_throttle(throttle_keys)
+
+        user = await self._users.get_by_email(normalized_email)
+        stored_hash = (
+            user.hashed_password if user is not None else _dummy_password_hash()
+        )
+        password_valid = verify_password(payload.password, stored_hash)
+        if user is None or not password_valid:
+            await record_login_failure(throttle_keys)
             raise UnauthorizedException("Invalid email or password")
         if not user.is_active:
             raise UnauthorizedException("Account is disabled")
+        await clear_email_failures(throttle_keys)
 
         tokens = await self._issue_tokens(
             user,

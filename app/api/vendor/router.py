@@ -5,7 +5,6 @@ from __future__ import annotations
 import csv
 import io
 import logging
-import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
@@ -28,8 +27,9 @@ from app.api.contracts import (
 )
 from app.core.config.paths import PROFILE_UPLOAD_DIR, VENDOR_QR_UPLOAD_DIR
 from app.core.database.session import get_db
-from app.core.exceptions.http import ForbiddenException, ValidationException
+from app.core.exceptions.http import ForbiddenException
 from app.core.security.dependencies import VendorUser
+from app.core.security.uploads import remove_managed_image, save_image_upload
 from app.models.enums.order import OrderStatus
 from app.models.enums.user import UserRole
 from app.schemas.common import PaginatedResponse
@@ -39,44 +39,8 @@ from app.services.vendor_service import VendorService
 router = APIRouter(prefix="/vendor", tags=["Vendor"])
 logger = logging.getLogger(__name__)
 
-_ALLOWED_IMAGE_TYPES = {
-    "image/jpeg": ".jpg",
-    "image/png": ".png",
-    "image/webp": ".webp",
-}
-_MAX_IMAGE_BYTES = 5 * 1024 * 1024
-
-
-async def _save_vendor_image(
-    file: UploadFile, destination_dir: Path, prefix: str
-) -> tuple[Path, str]:
-    extension = _ALLOWED_IMAGE_TYPES.get(file.content_type or "")
-    if extension is None:
-        raise ValidationException("Only JPEG, PNG, and WebP images are supported")
-    content = await file.read(_MAX_IMAGE_BYTES + 1)
-    if len(content) > _MAX_IMAGE_BYTES:
-        raise ValidationException("Store images cannot exceed 5 MB")
-    if not content:
-        raise ValidationException("The uploaded image is empty")
-
-    valid_signature = (
-        (extension == ".jpg" and content.startswith(b"\xff\xd8\xff"))
-        or (extension == ".png" and content.startswith(b"\x89PNG\r\n\x1a\n"))
-        or (
-            extension == ".webp"
-            and len(content) >= 12
-            and content[:4] == b"RIFF"
-            and content[8:12] == b"WEBP"
-        )
-    )
-    if not valid_signature:
-        raise ValidationException("The uploaded file is not a valid image")
-
-    destination_dir.mkdir(parents=True, exist_ok=True)
-    filename = f"{prefix}_{uuid.uuid4().hex}{extension}"
-    destination = destination_dir / filename
-    destination.write_bytes(content)
-    return destination, filename
+_PROFILE_STATIC_PREFIX = "/static/profiles/"
+_VENDOR_QR_STATIC_PREFIX = "/static/vendor-qr/"
 
 
 @router.get("/profile", response_model=VendorStoreProfileResponse)
@@ -94,18 +58,35 @@ async def upload_store_avatar(
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
 ):
-    destination, filename = await _save_vendor_image(
-        file, Path(PROFILE_UPLOAD_DIR), str(current_user.id)
-    )
+    service = VendorService(db)
+    existing = await service.profile(current_user.id)
+    old_avatar_url = existing.avatar_url
     try:
-        return await VendorService(db).update_profile_asset(
-            current_user.id, avatar_url=f"/static/profiles/{filename}"
+        destination, filename = await save_image_upload(
+            file,
+            Path(PROFILE_UPLOAD_DIR),
+            str(current_user.id),
+            label="Store images",
         )
+    finally:
+        await file.close()
+    try:
+        updated = await service.update_profile_asset(
+            current_user.id, avatar_url=f"{_PROFILE_STATIC_PREFIX}{filename}"
+        )
+        # Commit before deleting the previous file so a rollback can never
+        # point the profile at a file that was already removed.
+        await db.commit()
     except Exception:
         destination.unlink(missing_ok=True)
         raise
-    finally:
-        await file.close()
+    remove_managed_image(
+        old_avatar_url,
+        url_prefix=_PROFILE_STATIC_PREFIX,
+        upload_dir=Path(PROFILE_UPLOAD_DIR),
+        filename_prefix=str(current_user.id),
+    )
+    return updated
 
 
 @router.post(
@@ -118,18 +99,35 @@ async def upload_aba_qr(
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
 ):
-    destination, filename = await _save_vendor_image(
-        file, Path(VENDOR_QR_UPLOAD_DIR), str(current_user.id)
-    )
+    service = VendorService(db)
+    existing = await service.profile(current_user.id)
+    old_qr_url = existing.aba_qr_url
     try:
-        return await VendorService(db).update_profile_asset(
-            current_user.id, aba_qr_url=f"/static/vendor-qr/{filename}"
+        destination, filename = await save_image_upload(
+            file,
+            Path(VENDOR_QR_UPLOAD_DIR),
+            str(current_user.id),
+            label="Store images",
         )
+    finally:
+        await file.close()
+    try:
+        updated = await service.update_profile_asset(
+            current_user.id, aba_qr_url=f"{_VENDOR_QR_STATIC_PREFIX}{filename}"
+        )
+        # Commit before deleting the previous file so a rollback can never
+        # point the profile at a file that was already removed.
+        await db.commit()
     except Exception:
         destination.unlink(missing_ok=True)
         raise
-    finally:
-        await file.close()
+    remove_managed_image(
+        old_qr_url,
+        url_prefix=_VENDOR_QR_STATIC_PREFIX,
+        upload_dir=Path(VENDOR_QR_UPLOAD_DIR),
+        filename_prefix=str(current_user.id),
+    )
+    return updated
 
 
 @router.get("/dashboard", response_model=VendorDashboardResponse)

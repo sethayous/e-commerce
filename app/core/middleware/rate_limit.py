@@ -97,7 +97,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         )
         response.headers.setdefault(
             "Permissions-Policy",
-            "geolocation=(), camera=(), microphone=()",
+            "camera=(), microphone=(), geolocation=()",
         )
         if settings.APP_ENV == "production":
             response.headers.setdefault(
