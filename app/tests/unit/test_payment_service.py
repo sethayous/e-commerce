@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import uuid
+from dataclasses import replace
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -195,6 +196,140 @@ class TestStripeGateway:
         assert result.amount_charged == Decimal("49.99")
         assert create_refund.call_args.kwargs["payment_intent"] == "pi_test_123"
 
+    @pytest.mark.asyncio
+    async def test_charge_forwards_idempotency_key_only_when_present(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        charge_request: ChargeRequest,
+    ):
+        create = MagicMock(
+            return_value=SimpleNamespace(
+                id="cs_test_123",
+                client_secret="cs_test_123_secret",
+                status="open",
+            )
+        )
+        monkeypatch.setattr(
+            "app.services.payment_service.stripe.checkout.Session.create", create
+        )
+
+        await StripeGateway().charge(replace(charge_request, idempotency_key="pk-1"))
+        assert create.call_args.kwargs["idempotency_key"] == "pk-1"
+
+        await StripeGateway().charge(charge_request)
+        assert "idempotency_key" not in create.call_args.kwargs
+
+    @pytest.mark.asyncio
+    async def test_refund_forwards_idempotency_key(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        create_refund = MagicMock(
+            return_value=SimpleNamespace(
+                id="re_test_123",
+                status="succeeded",
+                amount=4999,
+                currency="usd",
+            )
+        )
+        monkeypatch.setattr(
+            "app.services.payment_service.stripe.Refund.create", create_refund
+        )
+
+        await StripeGateway().refund(
+            RefundRequest(
+                provider_payment_id="pi_test_123",
+                amount=Decimal("49.99"),
+                currency="USD",
+                idempotency_key="refund-key-1",
+            )
+        )
+
+        assert create_refund.call_args.kwargs["idempotency_key"] == "refund-key-1"
+        assert create_refund.call_args.kwargs["amount"] == 4999
+
+    @pytest.mark.asyncio
+    async def test_complete_rejects_foreign_session_or_amount_mismatch(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        charge_request: ChargeRequest,
+    ):
+        foreign = SimpleNamespace(
+            id="cs_test_123",
+            metadata={"order_id": str(uuid.uuid4())},
+            client_reference_id=str(uuid.uuid4()),
+            amount_total=9999,
+            currency="usd",
+            payment_status="paid",
+            status="complete",
+            payment_intent="pi_test_123",
+        )
+        monkeypatch.setattr(
+            "app.services.payment_service.stripe.checkout.Session.retrieve",
+            MagicMock(return_value=foreign),
+        )
+        completion = CompletionRequest(
+            order_id=charge_request.order_id,
+            provider_payment_id="cs_test_123",
+            amount=charge_request.amount,
+            currency="USD",
+        )
+
+        with pytest.raises(PaymentException, match="does not belong to this order"):
+            await StripeGateway().complete(completion)
+
+        mismatched = SimpleNamespace(
+            id="cs_test_123",
+            metadata={"order_id": str(charge_request.order_id)},
+            client_reference_id=str(charge_request.order_id),
+            amount_total=100,
+            currency="usd",
+            payment_status="paid",
+            status="complete",
+            payment_intent="pi_test_123",
+        )
+        monkeypatch.setattr(
+            "app.services.payment_service.stripe.checkout.Session.retrieve",
+            MagicMock(return_value=mismatched),
+        )
+        with pytest.raises(PaymentException, match="amount or currency"):
+            await StripeGateway().complete(completion)
+
+    @pytest.mark.asyncio
+    async def test_complete_reports_expired_session_as_failed(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        charge_request: ChargeRequest,
+    ):
+        expired = SimpleNamespace(
+            id="cs_test_123",
+            metadata={"order_id": str(charge_request.order_id)},
+            client_reference_id=str(charge_request.order_id),
+            amount_total=9999,
+            currency="usd",
+            payment_status="unpaid",
+            status="expired",
+            payment_intent=None,
+        )
+        monkeypatch.setattr(
+            "app.services.payment_service.stripe.checkout.Session.retrieve",
+            MagicMock(return_value=expired),
+        )
+
+        result = await StripeGateway().complete(
+            CompletionRequest(
+                order_id=charge_request.order_id,
+                provider_payment_id="cs_test_123",
+                amount=charge_request.amount,
+                currency="USD",
+            )
+        )
+
+        assert result.success is False
+        assert result.confirm_order is False
+        assert result.payment_status == PaymentStatus.FAILED
+        assert result.error_message == "Stripe payment was not completed"
+
 
 class TestPayPalGateway:
     @pytest.mark.asyncio
@@ -218,6 +353,168 @@ class TestPayPalGateway:
         payload = gateway._authorized_request.call_args_list[1].kwargs["json_body"]  # type: ignore[attr-defined]
         assert payload["purchase_units"][0]["custom_id"] == str(charge_request.order_id)
         assert payload["purchase_units"][0]["amount"]["value"] == "99.99"
+
+    @pytest.mark.asyncio
+    async def test_charge_forwards_idempotency_key(
+        self, charge_request: ChargeRequest
+    ):
+        gateway = PayPalGateway()
+        gateway._authorized_request = AsyncMock(  # type: ignore[method-assign]
+            side_effect=[
+                {"client_token": "paypal-client-token"},
+                {"id": "PAYPAL-ORDER-1", "status": "CREATED"},
+            ]
+        )
+
+        await gateway.charge(replace(charge_request, idempotency_key="pk-order-1"))
+
+        assert (
+            gateway._authorized_request.call_args_list[1].kwargs["request_id"]  # type: ignore[attr-defined]
+            == "pk-order-1"
+        )
+
+    @pytest.mark.asyncio
+    async def test_refund_forwards_currency_and_idempotency_key(self):
+        gateway = PayPalGateway()
+        gateway._authorized_request = AsyncMock(  # type: ignore[method-assign]
+            return_value={
+                "id": "REFUND-1",
+                "status": "COMPLETED",
+                "amount": {"value": "5.00", "currency_code": "EUR"},
+            }
+        )
+
+        result = await gateway.refund(
+            RefundRequest(
+                provider_payment_id="CAPTURE-1",
+                amount=Decimal("5.00"),
+                currency="eur",
+                idempotency_key="refund-key-1",
+            )
+        )
+
+        call = gateway._authorized_request.call_args  # type: ignore[attr-defined]
+        assert call.args[:2] == (
+            "POST",
+            "/v2/payments/captures/CAPTURE-1/refund",
+        )
+        assert call.kwargs["json_body"] == {
+            "amount": {"value": "5.00", "currency_code": "EUR"}
+        }
+        assert call.kwargs["request_id"] == "refund-key-1"
+        assert result.payment_status == PaymentStatus.REFUNDED
+        assert result.amount_charged == Decimal("5.00")
+        assert result.currency == "EUR"
+
+    @pytest.mark.asyncio
+    async def test_full_refund_uses_empty_body_and_derived_request_id(self):
+        gateway = PayPalGateway()
+        gateway._authorized_request = AsyncMock(  # type: ignore[method-assign]
+            return_value={
+                "id": "REFUND-2",
+                "status": "COMPLETED",
+                "amount": {"value": "10.00", "currency_code": "USD"},
+            }
+        )
+
+        await gateway.refund(
+            RefundRequest(provider_payment_id="CAPTURE-2", amount=None)
+        )
+        await gateway.refund(
+            RefundRequest(provider_payment_id="CAPTURE-2", amount=None)
+        )
+
+        first = gateway._authorized_request.call_args_list[0].kwargs  # type: ignore[attr-defined]
+        second = gateway._authorized_request.call_args_list[1].kwargs  # type: ignore[attr-defined]
+        assert first["json_body"] == {}
+        assert first["request_id"].startswith("rf-")
+        assert first["request_id"] == second["request_id"]
+
+    @pytest.mark.asyncio
+    async def test_complete_rejects_foreign_order_and_amount_mismatch(self):
+        gateway = PayPalGateway()
+        gateway._authorized_request = AsyncMock(  # type: ignore[method-assign]
+            return_value={
+                "id": "PAYPAL-ORDER-1",
+                "status": "COMPLETED",
+                "purchase_units": [
+                    {
+                        "custom_id": str(uuid.uuid4()),
+                        "payments": {
+                            "captures": [
+                                {
+                                    "id": "CAPTURE-1",
+                                    "amount": {
+                                        "value": "99.99",
+                                        "currency_code": "USD",
+                                    },
+                                }
+                            ]
+                        },
+                    }
+                ],
+            }
+        )
+        completion = CompletionRequest(
+            order_id=uuid.uuid4(),
+            provider_payment_id="PAYPAL-ORDER-1",
+            amount=Decimal("99.99"),
+            currency="USD",
+        )
+        with pytest.raises(PaymentException, match="does not belong to this order"):
+            await gateway.complete(completion)
+
+        order_id = uuid.uuid4()
+        gateway._authorized_request = AsyncMock(  # type: ignore[method-assign]
+            return_value={
+                "id": "PAYPAL-ORDER-1",
+                "status": "COMPLETED",
+                "purchase_units": [
+                    {
+                        "custom_id": str(order_id),
+                        "payments": {
+                            "captures": [
+                                {
+                                    "id": "CAPTURE-1",
+                                    "amount": {
+                                        "value": "1.00",
+                                        "currency_code": "USD",
+                                    },
+                                }
+                            ]
+                        },
+                    }
+                ],
+            }
+        )
+        with pytest.raises(PaymentException, match="amount or currency"):
+            await gateway.complete(
+                CompletionRequest(
+                    order_id=order_id,
+                    provider_payment_id="PAYPAL-ORDER-1",
+                    amount=Decimal("99.99"),
+                    currency="USD",
+                )
+            )
+
+        gateway._authorized_request = AsyncMock(  # type: ignore[method-assign]
+            return_value={
+                "id": "PAYPAL-ORDER-1",
+                "status": "VOIDED",
+                "purchase_units": [{"custom_id": str(order_id)}],
+            }
+        )
+        failed = await gateway.complete(
+            CompletionRequest(
+                order_id=order_id,
+                provider_payment_id="PAYPAL-ORDER-1",
+                amount=Decimal("99.99"),
+                currency="USD",
+            )
+        )
+        assert failed.success is False
+        assert failed.payment_status == PaymentStatus.FAILED
+        assert failed.confirm_order is False
 
     @pytest.mark.asyncio
     async def test_captures_approved_paypal_order(self, charge_request: ChargeRequest):

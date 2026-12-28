@@ -112,7 +112,13 @@ async def refund_payment(
     order = await OrderService(db).get_order(order_id)
     if order.payment is None:
         raise NotFoundException("Payment", order_id)
-    return await PaymentService(db).refund_payment(order.payment, payload.amount)
+    return await PaymentService(db).refund_payment(
+        order.payment,
+        payload.amount,
+        currency=payload.currency,
+        idempotency_key=payload.idempotency_key,
+        performed_by=current_user.id,
+    )
 
 
 @router.post("/webhooks/stripe")

@@ -31,6 +31,7 @@ from .inventory.inventory_transaction import InventoryTransaction
 
 # Marketing
 from .marketing.coupon import Coupon
+from .marketing.coupon_redemption import CouponRedemption
 
 # Orders
 from .orders.order import Order
@@ -72,6 +73,7 @@ __all__ = [
     "PushNotificationDevice",
     "Shipment",
     "Coupon",
+    "CouponRedemption",
     "BehaviorEvent",
     "ChatbotConversation",
     "UserRole",

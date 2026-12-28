@@ -142,8 +142,10 @@ PostgreSQL:
   payment methods, push devices.
 - Categories, products, product images, product variants, inventory per
   variant, inventory transactions, reviews, wishlist items.
-- Carts and cart items, coupons, orders, order items, per-vendor order
-  fulfillments, payments, payment webhook idempotency events
+- Carts and cart items, coupons, coupon redemptions (`coupon_redemptions`,
+  unique per coupon/order for per-customer limits), orders (including per-user
+  `idempotency_key`, unique on `(user_id, idempotency_key)`), order items,
+  per-vendor order fulfillments, payments, payment webhook idempotency events
   (`payment_webhook_events`, unique on `(provider, event_id)`), shipments.
 - Analytics behavior events and chatbot conversations.
 
@@ -177,9 +179,27 @@ Alembic uses `settings.SYNC_DATABASE_URL` (`postgresql+psycopg://...`) in
   Stripe is imported lazily so the rest of the API and ML image stay light.
   Stripe and ABA PayWay webhook deliveries are signature-verified first, then
   claimed in `payment_webhook_events` inside the request transaction (Stripe
-  event ID with payload-hash fallback; ABA `tran_id`). Duplicate claims return
-  a safe `200` replay response with `"duplicate": true`, while processing
-  failures roll back the claim so provider retries can be handled normally.
+  event ID with payload-hash fallback; ABA `tran_id`, with a status suffix for
+  non-success callbacks). Duplicate claims return a safe `200` replay response
+  with `"duplicate": true`, while processing failures roll back the claim so
+  provider retries can be handled normally.
+- Checkout recomputes subtotal, discounts, tax, and shipping from current
+  variants and locks the cart, coupon, and inventory during reservation.
+  `CheckoutRequest` is strict (unknown fields are rejected), coupon redemptions
+  are recorded per order/customer, and cancelling or fully refunding an order
+  restores inventory and coupon usage once. Requests can supply an idempotency
+  key via the `Idempotency-Key` header or body; a unique per-user index makes
+  retries replay the original order.
+- Orders and fulfillments follow a one-way state machine; cancel is limited to
+  unpaid unfulfilled orders, paid orders must be refunded, and vendor/admin
+  transitions are guarded. Payment initialization and completion lock the
+  order then payment, reject terminal orders and refunded payments, validate
+  provider amounts/currencies, and send per-attempt provider idempotency keys
+  with fresh gateway data. Admin-only refunds validate amounts, currency, and
+  provider results; partial refunds keep the order active, full refunds mark
+  payments/orders/fulfillments refunded and restore inventory and coupon usage.
+  Webhooks ignore terminal orders and refunded payments and never downgrade
+  paid state from failure events.
 
 ## 4. Frontend architecture
 
@@ -208,6 +228,10 @@ Alembic uses `settings.SYNC_DATABASE_URL` (`postgresql+psycopg://...`) in
   image hosts include localhost, Amazon S3, and Unsplash. Payment SDK script,
   frame, connect, and form-action origins are explicitly allowlisted because
   the CSP avoids per-request nonces to keep App Router pages static.
+- Checkout generates a per-checkout idempotency key with
+  `frontend/src/lib/checkout-idempotency.ts`, sends it in the checkout request,
+  and retains it across failed/retried submissions until checkout succeeds so
+  network retries replay the same order.
 - OpenAPI types in `frontend/src/types/openapi.d.ts` are regenerated with
   `npm run generate:api` against a running API.
 - Frontend tests use Vitest + jsdom (`frontend/src/__tests__/`); layout mocks

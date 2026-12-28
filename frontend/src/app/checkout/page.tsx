@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
@@ -23,6 +23,7 @@ import { useCartStore } from "@/src/store/cart-store";
 import { useHasHydrated, useIsAuthenticated } from "@/src/store/auth-store";
 import { api } from "@/src/lib/api-client";
 import { resolveMediaUrl } from "@/src/lib/api/client";
+import { newCheckoutIdempotencyKey } from "@/src/lib/checkout-idempotency";
 import type {
   OrderResponse,
   PaymentAction,
@@ -147,6 +148,7 @@ export default function CheckoutPage() {
   const [pendingQrPayment, setPendingQrPayment] =
     useState<PendingQrPayment | null>(null);
   const [isMarkingQrPaid, setIsMarkingQrPaid] = useState(false);
+  const checkoutIdempotencyKey = useRef<string | null>(null);
 
   const cart = useCartStore((state) => state.cart);
   const fetchCart = useCartStore((state) => state.fetchCart);
@@ -239,12 +241,18 @@ export default function CheckoutPage() {
         ...(data.phone ? { phone: data.phone } : {}),
       };
 
+      const idempotencyKey =
+        checkoutIdempotencyKey.current ?? newCheckoutIdempotencyKey();
+      checkoutIdempotencyKey.current = idempotencyKey;
+
       createdOrder = await api.orders.checkout({
         shipping_address: shippingAddress,
         coupon_code: data.coupon_code || undefined,
         notes: data.notes || undefined,
         payment_provider: data.payment_provider,
+        idempotency_key: idempotencyKey,
       });
+      checkoutIdempotencyKey.current = null;
 
       const initiation = await api.payments.process({
         order_id: createdOrder.id,
