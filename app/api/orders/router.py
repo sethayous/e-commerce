@@ -2,7 +2,7 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Header, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.common import paginated_payload
@@ -23,9 +23,14 @@ router = APIRouter(prefix="/orders", tags=["Orders"])
 async def checkout(
     payload: CheckoutRequest,
     current_user: CurrentUser,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     db: AsyncSession = Depends(get_db),
 ):
-    return await OrderService(db).checkout(current_user.id, payload)
+    return await OrderService(db).checkout(
+        current_user.id,
+        payload,
+        idempotency_key=idempotency_key,
+    )
 
 
 @router.get("", response_model=PaginatedResponse[OrderResponse])
@@ -77,4 +82,8 @@ async def set_order_status(
     current_user: AdminUser,
     db: AsyncSession = Depends(get_db),
 ):
-    return await OrderService(db).set_status(order_id, payload.status)
+    return await OrderService(db).set_status(
+        order_id,
+        payload.status,
+        performed_by=current_user.id,
+    )

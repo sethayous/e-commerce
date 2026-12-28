@@ -319,11 +319,40 @@ docs/             # architecture, deployment, seed image credits
   `APP_ENV=test`. `DEBUG` does not expose response tracebacks, and startup
   rejects `EXPOSE_TRACEBACKS=true` in staging/production. Stack traces remain in
   server logs.
+- Checkout pricing is always recomputed server-side from current active
+  variants and inventory; client-supplied prices and totals are rejected by the
+  strict request schema. Stock is atomically reserved, consumed, and restored,
+  and coupon usage limits (global and per-customer) are enforced transactionally
+  with redemption records. Cancelling or fully refunding an order releases its
+  coupon redemption and restores consumed inventory exactly once.
+- Checkout accepts an optional idempotency key (`Idempotency-Key` header or
+  `idempotency_key` body; a mismatch is rejected) stored on the order with a
+  unique `(user_id, idempotency_key)` index. Retries replay the existing order
+  instead of creating duplicates, and the storefront keeps a per-checkout key
+  across retries until checkout succeeds.
+- Orders and fulfillments advance through a one-way state machine (`pending` to
+  `confirmed`, `processing`, `shipped`, `delivered`, plus terminal `cancelled`
+  and `refunded`). Customers can cancel only unfulfilled unpaid orders, vendors
+  can advance and confirm payments only for their own fulfillments, and admin
+  status changes follow the same transitions. Customer order, payment, shipment,
+  address, and saved-payment-method endpoints are scoped to the owning account;
+  vendor product and order endpoints reject cross-vendor access.
+- Payment initialization and completion lock the order and payment, reject
+  terminal orders and refunded payments, validate provider-reported amounts and
+  currencies against the order, and use deterministic provider idempotency keys
+  per attempt. Refunds are admin-only, use a strict payload (optional amount,
+  3-letter currency, and idempotency key), cannot exceed the refundable balance,
+  and validate the provider result before updating payment, order, and
+  fulfillment state; full refunds restore inventory and coupons, while partial
+  refunds keep the order active.
 - Stripe and ABA PayWay webhook deliveries are deduplicated persistently in
   `payment_webhook_events` (Stripe event ID, with a payload-hash fallback, or
-  ABA `tran_id`) after signature verification. Replayed deliveries return
-  `200` with `"duplicate": true`; the claim commits atomically with payment
-  updates so failed processing rolls back the claim and provider retries work.
+  ABA `tran_id`, plus a status suffix for non-success callbacks) after signature
+  verification. Replayed deliveries return `200` with `"duplicate": true`; the
+  claim commits atomically with payment updates so failed processing rolls back
+  the claim and provider retries work. Callbacks for terminal orders or refunded
+  payments are claimed and ignored, and failure callbacks never downgrade
+  succeeded or refunded payments.
 - Payment credentials (`STRIPE_*`, `PAYPAL_*`, `ABA_PAYWAY_*`) are backend-only
   and empty by default. PayPal and ABA PayWay default to sandbox hosts unless
   `PAYPAL_MODE=live` / `ABA_PAYWAY_MODE=live`; the optional `*_BASE_URL` values

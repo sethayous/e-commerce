@@ -2287,6 +2287,8 @@ export interface components {
             notes?: string | null;
             /** @default stripe */
             payment_provider: components["schemas"]["PaymentProvider"];
+            /** Idempotency Key */
+            idempotency_key?: string | null;
         };
         /** CouponCodeRequest */
         CouponCodeRequest: {
@@ -3326,6 +3328,10 @@ export interface components {
         RefundPaymentRequest: {
             /** Amount */
             amount?: number | string | null;
+            /** Currency */
+            currency?: string | null;
+            /** Idempotency Key */
+            idempotency_key?: string | null;
         };
         /** RegisterRequest */
         RegisterRequest: {
@@ -6273,7 +6279,9 @@ export interface operations {
     checkout_api_v1_orders_checkout_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };

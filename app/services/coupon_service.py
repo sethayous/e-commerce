@@ -14,6 +14,7 @@ from app.core.exceptions.http import (
     ValidationException,
 )
 from app.models.marketing.coupon import Coupon
+from app.repositories.coupon_redemption_repository import CouponRedemptionRepository
 from app.repositories.coupon_repository import CouponRepository
 from app.schemas.coupon import (
     CouponCreateRequest,
@@ -28,6 +29,7 @@ class CouponService:
 
     def __init__(self, db: AsyncSession) -> None:
         self._coupons = CouponRepository(db)
+        self._redemptions = CouponRedemptionRepository(db)
 
     async def get_valid_coupon(
         self,
@@ -35,6 +37,7 @@ class CouponService:
         *,
         subtotal: Decimal | None = None,
         for_update: bool = False,
+        user_id: UUID | None = None,
     ) -> Coupon:
         coupon = await self._coupons.get_by_code(
             code,
@@ -49,6 +52,12 @@ class CouponService:
             raise ValidationException(
                 f"Minimum order amount of {coupon.minimum_order_amount} is required"
             )
+        if user_id is not None and coupon.usage_limit_per_user is not None:
+            used = await self._redemptions.count_for_user(coupon.id, user_id)
+            if used >= coupon.usage_limit_per_user:
+                raise ValidationException(
+                    f"Coupon code '{coupon.code}' has reached its usage limit for this customer"
+                )
         self._validate_discount_value(coupon.discount_type, coupon.discount_value)
         return coupon
 
@@ -58,6 +67,7 @@ class CouponService:
         subtotal: Decimal,
         *,
         consume: bool = False,
+        user_id: UUID | None = None,
     ) -> Decimal:
         if subtotal < 0:
             raise ValidationException("Subtotal cannot be negative")
@@ -66,6 +76,7 @@ class CouponService:
             code,
             subtotal=subtotal,
             for_update=consume,
+            user_id=user_id,
         )
         discount = self.calculate_coupon_discount(coupon, subtotal)
 

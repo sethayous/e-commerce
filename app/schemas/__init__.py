@@ -35,7 +35,7 @@ from .inventory import (
     InventoryUpdateRequest,
 )
 from .order import CheckoutRequest, OrderItemResponse, OrderResponse
-from .payment import PaymentCreateRequest, PaymentResponse, PaymentUpdateRequest
+from .payment import PaymentResponse
 from .product import (
     ProductCreateRequest,
     ProductDetailResponse,
@@ -97,8 +97,6 @@ __all__ = [
     "CheckoutRequest",
     "OrderItemResponse",
     "OrderResponse",
-    "PaymentCreateRequest",
-    "PaymentUpdateRequest",
     "PaymentResponse",
     "ProductCreateRequest",
     "ProductDetailResponse",

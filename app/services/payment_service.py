@@ -29,10 +29,12 @@ from app.core.exceptions.http import PaymentException, ValidationException
 from app.models.enums.order import OrderStatus
 from app.models.enums.payment import PaymentProvider, PaymentStatus
 from app.models.orders.order import Order
+from app.models.orders.order_fulfillment import OrderFulfillment
 from app.models.payments.payment import Payment
 from app.repositories.order_repository import OrderRepository
 from app.repositories.payment_repository import PaymentRepository
 from app.repositories.payment_webhook_repository import PaymentWebhookEventRepository
+from app.schemas.order import normalize_idempotency_key
 from app.services.common import money
 
 stripe: Any
@@ -70,6 +72,7 @@ class ChargeRequest:
     provider_customer_id: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
     payment_method_token: str | None = None
+    idempotency_key: str | None = None
 
 
 @dataclass(frozen=True)
@@ -99,6 +102,8 @@ class RefundRequest:
     provider_payment_id: str
     amount: Decimal | None = None
     reason: str = "requested_by_customer"
+    currency: str | None = None
+    idempotency_key: str | None = None
 
 
 def _require_value(value: str, label: str) -> str:
@@ -210,13 +215,13 @@ class StripeGateway(PaymentGateway):
             elif request.customer_email:
                 customer_options["customer_email"] = request.customer_email
 
-            return stripe.checkout.Session.create(
-                mode="payment",
-                ui_mode="embedded",
-                client_reference_id=str(request.order_id),
-                return_url=return_url,
-                payment_method_types=["card"],
-                line_items=[
+            params: dict[str, Any] = {
+                "mode": "payment",
+                "ui_mode": "embedded",
+                "client_reference_id": str(request.order_id),
+                "return_url": return_url,
+                "payment_method_types": ["card"],
+                "line_items": [
                     {
                         "price_data": {
                             "currency": request.currency.lower(),
@@ -226,10 +231,13 @@ class StripeGateway(PaymentGateway):
                         "quantity": 1,
                     }
                 ],
-                metadata=stripe_metadata,
-                payment_intent_data={"metadata": stripe_metadata},
+                "metadata": stripe_metadata,
+                "payment_intent_data": {"metadata": stripe_metadata},
                 **customer_options,
-            )
+            }
+            if request.idempotency_key:
+                params["idempotency_key"] = request.idempotency_key
+            return stripe.checkout.Session.create(**params)
 
         try:
             session = await asyncio.to_thread(_create_session)
@@ -336,6 +344,8 @@ class StripeGateway(PaymentGateway):
             }
             if request.amount is not None:
                 params["amount"] = int(money(request.amount) * 100)
+            if request.idempotency_key:
+                params["idempotency_key"] = request.idempotency_key
             return stripe.Refund.create(**params)
 
         try:
@@ -462,7 +472,7 @@ class PayPalGateway(PaymentGateway):
             "POST",
             "/v2/checkout/orders",
             json_body=payload,
-            request_id=f"phsarkhmer-{request.order_id}",
+            request_id=request.idempotency_key or f"phsarkhmer-{request.order_id}",
         )
         order_id = _require_value(str(data.get("id", "")), "PayPal order ID")
         return ChargeResult(
@@ -558,19 +568,27 @@ class PayPalGateway(PaymentGateway):
             body = {
                 "amount": {
                     "value": _currency_amount(request.amount),
-                    "currency_code": "USD",
+                    "currency_code": (request.currency or "USD").upper(),
                 }
             }
+        request_id = request.idempotency_key or (
+            "rf-"
+            + hashlib.sha256(
+                f"{request.provider_payment_id}:{request.amount}:{request.currency}".encode()
+            ).hexdigest()[:28]
+        )
         data = await self._authorized_request(
             "POST",
             f"/v2/payments/captures/{request.provider_payment_id}/refund",
             json_body=body or {},
-            request_id=f"phsarkhmer-refund-{request.provider_payment_id}-{secrets.token_hex(4)}",
+            request_id=request_id,
         )
         status = str(data.get("status", ""))
         amount_data = data.get("amount") or {}
         refunded = Decimal(str(amount_data.get("value", request.amount or "0")))
-        currency = str(amount_data.get("currency_code", "USD")).upper()
+        currency = str(
+            amount_data.get("currency_code", request.currency or "USD")
+        ).upper()
         succeeded = status == "COMPLETED"
         return ChargeResult(
             success=succeeded,
@@ -855,6 +873,25 @@ class PaymentService:
             event_type=event_type[:100] if event_type else None,
         )
 
+    async def _locked_order(self, order: Order) -> Order:
+        locked = await self._orders.get_with_details(order.id, for_update=True)
+        return locked or order
+
+    @staticmethod
+    def _validate_charge_result(
+        result: ChargeResult,
+        *,
+        amount: Decimal,
+        currency: str,
+    ) -> None:
+        if (
+            money(result.amount_charged) != money(amount)
+            or result.currency.upper() != currency.upper()
+        ):
+            raise PaymentException(
+                "Payment amount or currency does not match the order"
+            )
+
     @staticmethod
     def _charge_request(
         order: Order,
@@ -862,6 +899,7 @@ class PaymentService:
         customer_email: str | None,
         payment_method_token: str | None,
         provider_customer_id: str | None,
+        idempotency_key: str | None = None,
     ) -> ChargeRequest:
         return ChargeRequest(
             order_id=order.id,
@@ -871,6 +909,7 @@ class PaymentService:
             customer_email=customer_email,
             provider_customer_id=provider_customer_id,
             payment_method_token=payment_method_token,
+            idempotency_key=idempotency_key,
             metadata={
                 "order_number": order.order_number,
                 "shipping_address": dict(order.shipping_address or {}),
@@ -885,6 +924,21 @@ class PaymentService:
             },
         )
 
+    @staticmethod
+    def _unpaid_fulfillments(order: Order) -> list[OrderFulfillment]:
+        return [
+            fulfillment
+            for fulfillment in order.fulfillments
+            if fulfillment.status
+            not in {OrderStatus.CANCELLED, OrderStatus.REFUNDED}
+            and fulfillment.payment_status
+            not in {
+                PaymentStatus.SUCCEEDED,
+                PaymentStatus.PARTIALLY_REFUNDED,
+                PaymentStatus.REFUNDED,
+            }
+        ]
+
     async def process_payment(
         self,
         order: Order,
@@ -894,6 +948,7 @@ class PaymentService:
         customer_email: str | None = None,
         provider_customer_id: str | None = None,
     ) -> tuple[Payment, PaymentAction]:
+        order = await self._locked_order(order)
         if order.status not in {OrderStatus.PENDING, OrderStatus.CONFIRMED}:
             raise PaymentException(f"Order in '{order.status}' status cannot be paid")
 
@@ -901,30 +956,20 @@ class PaymentService:
         existing = await self._payments.get_by_order_id(order.id, for_update=True)
         if existing is not None and existing.status == PaymentStatus.SUCCEEDED:
             return existing, PaymentAction()
+        if existing is not None and existing.status in {
+            PaymentStatus.PARTIALLY_REFUNDED,
+            PaymentStatus.REFUNDED,
+        }:
+            raise PaymentException("Refunded payments cannot be re-initialized")
 
-        payment = existing or await self._payments.create(
-            order_id=order.id,
-            provider=normalized,
-            amount=order.total_amount,
-            currency="USD",
-            status=PaymentStatus.PENDING,
-            refunded_amount=Decimal("0.00"),
-            refresh=False,
-        )
-        if existing is not None:
-            payment = await self._payments.update(
-                payment,
-                provider=normalized,
-                amount=order.total_amount,
-                currency="USD",
-                status=PaymentStatus.PROCESSING,
-                refresh=False,
-            )
-
+        unpaid_fulfillments: list[OrderFulfillment] = []
         if normalized == PaymentProvider.ABA_PAYWAY:
+            unpaid_fulfillments = self._unpaid_fulfillments(order)
+            if not unpaid_fulfillments:
+                raise PaymentException("No unpaid vendor payments remain for this order")
             missing_qr = [
                 fulfillment.vendor_name
-                for fulfillment in order.fulfillments
+                for fulfillment in unpaid_fulfillments
                 if not fulfillment.aba_qr_url
             ]
             if missing_qr:
@@ -933,20 +978,40 @@ class PaymentService:
                     f"ABA KHQR is not configured for: {stores}. "
                     "Choose another payment method or contact the store."
                 )
-            payment = await self._payments.update(
-                payment,
-                provider=normalized,
-                amount=order.total_amount,
-                currency="USD",
-                status=PaymentStatus.PENDING,
-                provider_payment_id=None,
-                gateway_data={
-                    **dict(payment.gateway_data or {}),
+
+        previous_data = dict(existing.gateway_data or {}) if existing is not None else {}
+        try:
+            attempt = int(previous_data.get("attempt") or 0) + 1
+        except (TypeError, ValueError):
+            attempt = 1
+        preserved: dict[str, Any] = {"attempt": attempt}
+        if normalized == PaymentProvider.ABA_PAYWAY and previous_data.get(
+            "confirmed_vendor_ids"
+        ):
+            preserved["confirmed_vendor_ids"] = previous_data["confirmed_vendor_ids"]
+
+        if normalized == PaymentProvider.ABA_PAYWAY:
+            values: dict[str, Any] = {
+                "provider": normalized,
+                "amount": order.total_amount,
+                "currency": "USD",
+                "status": PaymentStatus.PENDING,
+                "provider_payment_id": None,
+                "gateway_data": {
+                    **preserved,
                     "payment_mode": "vendor_static_khqr",
-                    "vendor_count": len(order.fulfillments),
+                    "vendor_count": len(unpaid_fulfillments),
                 },
-                refresh=True,
-            )
+            }
+            if existing is None:
+                payment = await self._payments.create(
+                    order_id=order.id,
+                    refunded_amount=Decimal("0.00"),
+                    refresh=True,
+                    **values,
+                )
+            else:
+                payment = await self._payments.update(existing, refresh=True, **values)
             instructions = [
                 {
                     "fulfillment_id": fulfillment.id,
@@ -957,10 +1022,34 @@ class PaymentService:
                     "amount": fulfillment.total_amount,
                     "currency": "USD",
                 }
-                for fulfillment in order.fulfillments
+                for fulfillment in unpaid_fulfillments
             ]
             return payment, PaymentAction(
                 type="vendor_qr", vendor_qr_payments=instructions
+            )
+
+        idempotency_key = f"pk-{order.id.hex}-{attempt}"
+        if existing is None:
+            payment = await self._payments.create(
+                order_id=order.id,
+                provider=normalized,
+                amount=order.total_amount,
+                currency="USD",
+                status=PaymentStatus.PROCESSING,
+                refunded_amount=Decimal("0.00"),
+                gateway_data=preserved,
+                refresh=False,
+            )
+        else:
+            payment = await self._payments.update(
+                existing,
+                provider=normalized,
+                amount=order.total_amount,
+                currency="USD",
+                status=PaymentStatus.PROCESSING,
+                provider_payment_id=None,
+                gateway_data=preserved,
+                refresh=False,
             )
 
         result = await get_gateway(normalized).charge(
@@ -969,12 +1058,24 @@ class PaymentService:
                 customer_email=customer_email,
                 payment_method_token=payment_method_token,
                 provider_customer_id=provider_customer_id,
+                idempotency_key=idempotency_key,
             )
         )
         if not result.success:
+            await self._payments.update(
+                payment,
+                status=PaymentStatus.FAILED,
+                gateway_data={**preserved, **result.raw_response},
+                refresh=False,
+            )
             raise PaymentException(
                 result.error_message or "Payment initialization failed"
             )
+        self._validate_charge_result(
+            result,
+            amount=order.total_amount,
+            currency="USD",
+        )
 
         payment = await self._payments.update(
             payment,
@@ -982,7 +1083,7 @@ class PaymentService:
             amount=money(result.amount_charged),
             currency=result.currency.upper(),
             status=result.payment_status,
-            gateway_data={**dict(payment.gateway_data or {}), **result.raw_response},
+            gateway_data={**preserved, **result.raw_response},
             refresh=True,
         )
 
@@ -1002,6 +1103,10 @@ class PaymentService:
         provider: str | PaymentProvider,
         provider_payment_id: str | None = None,
     ) -> Payment:
+        order = await self._locked_order(order)
+        if order.status in {OrderStatus.CANCELLED, OrderStatus.REFUNDED}:
+            raise PaymentException(f"Order in '{order.status}' status cannot be paid")
+
         normalized = _normalize_provider(provider)
         payment = await self._payments.get_by_order_id(order.id, for_update=True)
         if payment is None:
@@ -1010,20 +1115,35 @@ class PaymentService:
             raise PaymentException(
                 "Payment provider does not match the initialized payment"
             )
+        if payment.status in {
+            PaymentStatus.PARTIALLY_REFUNDED,
+            PaymentStatus.REFUNDED,
+        }:
+            raise PaymentException("Refunded payments cannot be completed")
         if payment.status == PaymentStatus.SUCCEEDED:
             return payment
         if normalized == PaymentProvider.COD:
             return payment
 
+        if normalized in {PaymentProvider.STRIPE, PaymentProvider.ABA_PAYWAY}:
+            if not payment.provider_payment_id:
+                if (
+                    normalized == PaymentProvider.ABA_PAYWAY
+                    and (payment.gateway_data or {}).get("payment_mode")
+                    == "vendor_static_khqr"
+                ):
+                    raise PaymentException(
+                        "Vendor KHQR payments are confirmed by each vendor"
+                    )
+                raise PaymentException("Payment provider reference is missing")
+            if (
+                provider_payment_id
+                and provider_payment_id != payment.provider_payment_id
+            ):
+                raise PaymentException("Payment reference does not match this order")
         reference = provider_payment_id or payment.provider_payment_id
         if not reference:
             raise PaymentException("Payment provider reference is missing")
-        if (
-            normalized in {PaymentProvider.STRIPE, PaymentProvider.ABA_PAYWAY}
-            and payment.provider_payment_id
-            and reference != payment.provider_payment_id
-        ):
-            raise PaymentException("Payment reference does not match this order")
         if normalized == PaymentProvider.PAYPAL:
             initiated_id = str(
                 (payment.gateway_data or {}).get("paypal_order_id")
@@ -1049,26 +1169,58 @@ class PaymentService:
                 metadata=dict(payment.gateway_data or {}),
             )
         )
-        payment = await self._payments.update(
-            payment,
-            provider_payment_id=result.provider_payment_id
-            or payment.provider_payment_id,
-            amount=money(result.amount_charged),
-            currency=result.currency.upper(),
-            status=result.payment_status,
-            gateway_data={**dict(payment.gateway_data or {}), **result.raw_response},
-            refresh=True,
-        )
+        if result.payment_status == PaymentStatus.SUCCEEDED:
+            self._validate_charge_result(
+                result,
+                amount=payment.amount,
+                currency=payment.currency,
+            )
+            payment = await self._payments.update(
+                payment,
+                provider_payment_id=result.provider_payment_id
+                or payment.provider_payment_id,
+                amount=money(result.amount_charged),
+                currency=result.currency.upper(),
+                status=PaymentStatus.SUCCEEDED,
+                gateway_data={
+                    **dict(payment.gateway_data or {}),
+                    **result.raw_response,
+                },
+                refresh=True,
+            )
+            if result.confirm_order and order.status in {
+                OrderStatus.PENDING,
+                OrderStatus.CONFIRMED,
+            }:
+                from app.services.order_service import OrderService
 
-        if result.confirm_order and order.status == OrderStatus.PENDING:
-            from app.services.order_service import OrderService
+                await OrderService(self._db).confirm_order(order.id)
+            return payment
 
-            await OrderService(self._db).confirm_order(order.id)
-        return payment
+        if result.payment_status in {PaymentStatus.PENDING, PaymentStatus.FAILED}:
+            return await self._payments.update(
+                payment,
+                provider_payment_id=result.provider_payment_id
+                or payment.provider_payment_id,
+                status=result.payment_status,
+                gateway_data={
+                    **dict(payment.gateway_data or {}),
+                    **result.raw_response,
+                },
+                refresh=True,
+            )
+        raise PaymentException("Unexpected payment completion status")
 
     async def refund_payment(
-        self, payment: Payment, amount: Decimal | None = None
+        self,
+        payment: Payment,
+        amount: Decimal | None = None,
+        *,
+        currency: str | None = None,
+        idempotency_key: str | None = None,
+        performed_by: UUID | None = None,
     ) -> Payment:
+        await self._orders.get_with_details(payment.order_id, for_update=True)
         payment = (
             await self._payments.get_by_order_id(payment.order_id, for_update=True)
             or payment
@@ -1082,6 +1234,10 @@ class PaymentService:
             )
         if not payment.provider_payment_id:
             raise PaymentException("Payment provider reference is missing")
+        if currency is not None and currency.upper() != payment.currency.upper():
+            raise ValidationException(
+                "Refund currency does not match the payment currency"
+            )
 
         remaining = payment.amount - payment.refunded_amount
         refund_amount = remaining if amount is None else money(amount)
@@ -1096,14 +1252,33 @@ class PaymentService:
                 (payment.gateway_data or {}).get("paypal_capture_id")
                 or payment.provider_payment_id
             )
+        try:
+            normalized_key = normalize_idempotency_key(idempotency_key)
+        except ValueError as exc:
+            raise ValidationException(str(exc)) from exc
+        refund_key = normalized_key or (
+            "rf-"
+            + hashlib.sha256(
+                f"{payment.id}:{money(payment.refunded_amount)}:{refund_amount}".encode()
+            ).hexdigest()[:28]
+        )
         result = await get_gateway(payment.provider).refund(
             RefundRequest(
                 provider_payment_id=refund_reference,
                 amount=refund_amount,
+                currency=payment.currency,
+                idempotency_key=refund_key,
             )
         )
         if not result.success:
             raise PaymentException(result.error_message or "Refund failed")
+        if (
+            money(result.amount_charged) != refund_amount
+            or result.currency.upper() != payment.currency.upper()
+        ):
+            raise PaymentException(
+                "Refund amount or currency does not match the payment"
+            )
 
         new_refunded_amount = money(payment.refunded_amount + refund_amount)
         new_status = (
@@ -1111,7 +1286,6 @@ class PaymentService:
             if new_refunded_amount >= payment.amount
             else PaymentStatus.PARTIALLY_REFUNDED
         )
-        order = payment.order
         payment = await self._payments.update(
             payment,
             refunded_amount=new_refunded_amount,
@@ -1123,8 +1297,16 @@ class PaymentService:
             refresh=True,
         )
 
-        if new_status == PaymentStatus.REFUNDED and order is not None:
-            await self._orders.update(order, status=OrderStatus.REFUNDED, refresh=False)
+        from app.services.order_service import OrderService
+
+        order_service = OrderService(self._db)
+        if new_status == PaymentStatus.REFUNDED:
+            await order_service.apply_full_refund_payment(
+                payment.order_id,
+                performed_by=performed_by,
+            )
+        else:
+            await order_service.apply_partial_refund_payment(payment.order_id)
         return payment
 
     async def handle_webhook(
@@ -1163,6 +1345,25 @@ class PaymentService:
                     normalized, session_id
                 )
                 if payment is not None and payment.order is not None:
+                    if (
+                        payment.order.status
+                        in {OrderStatus.CANCELLED, OrderStatus.REFUNDED}
+                        or payment.status
+                        in {
+                            PaymentStatus.PARTIALLY_REFUNDED,
+                            PaymentStatus.REFUNDED,
+                        }
+                    ):
+                        logger.info(
+                            "Ignoring Stripe webhook %s for terminal order %s",
+                            event_type,
+                            payment.order_id,
+                        )
+                        return {
+                            "received": True,
+                            "event_type": event_type,
+                            "ignored": True,
+                        }
                     await self.complete_payment(payment.order, normalized, session_id)
             elif (
                 event_type
@@ -1172,7 +1373,14 @@ class PaymentService:
                 payment = await self._payments.get_by_provider_payment_id(
                     normalized, session_id
                 )
-                if payment is not None and payment.status != PaymentStatus.SUCCEEDED:
+                if (
+                    payment is not None
+                    and payment.order is not None
+                    and payment.order.status
+                    not in {OrderStatus.CANCELLED, OrderStatus.REFUNDED}
+                    and payment.status
+                    in {PaymentStatus.PENDING, PaymentStatus.PROCESSING}
+                ):
                     await self._payments.update(
                         payment,
                         status=PaymentStatus.FAILED,
@@ -1188,14 +1396,35 @@ class PaymentService:
             tran_id = str(event.get("tran_id", "")).strip()
             if not tran_id:
                 raise PaymentException("ABA PayWay callback is missing tran_id")
-            event_type = str(event.get("status", "")).strip() or "callback"
-            if not await self._claim_webhook(normalized, tran_id, event_type):
+            status_code = str(event.get("status", "")).strip() or "callback"
+            event_type = status_code
+            claim_event_id = (
+                tran_id if status_code == "0" else f"{tran_id}:{status_code}"
+            )
+            if not await self._claim_webhook(normalized, claim_event_id, event_type):
                 logger.info("Ignoring duplicate ABA PayWay webhook for %s", tran_id)
                 return {"received": True, "tran_id": tran_id, "duplicate": True}
             payment = await self._payments.get_by_provider_payment_id(
                 normalized, tran_id
             )
             if payment is not None and payment.order is not None:
+                if (
+                    payment.order.status in {OrderStatus.CANCELLED, OrderStatus.REFUNDED}
+                    or payment.status
+                    in {
+                        PaymentStatus.PARTIALLY_REFUNDED,
+                        PaymentStatus.REFUNDED,
+                    }
+                ):
+                    logger.info(
+                        "Ignoring ABA PayWay webhook for terminal order %s",
+                        payment.order_id,
+                    )
+                    return {
+                        "received": True,
+                        "tran_id": tran_id,
+                        "ignored": True,
+                    }
                 await self.complete_payment(payment.order, normalized, tran_id)
             return {"received": True, "tran_id": tran_id}
 

@@ -26,6 +26,12 @@ class Order(TimestampMixin, Base):
     __table_args__ = (
         Index("ix_orders_user_status", "user_id", "status"),
         Index("ix_orders_created_at", "created_at"),
+        Index(
+            "ix_orders_user_idempotency_key",
+            "user_id",
+            "idempotency_key",
+            unique=True,
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -47,6 +53,7 @@ class Order(TimestampMixin, Base):
         ForeignKey("coupons.id", ondelete="SET NULL"),
         index=True,
     )
+    idempotency_key: Mapped[Optional[str]] = mapped_column(String(128))
     coupon_code: Mapped[Optional[str]] = mapped_column(String(50))
     discount_amount: Mapped[Decimal] = mapped_column(
         Numeric(12, 2), default=Decimal("0.00")

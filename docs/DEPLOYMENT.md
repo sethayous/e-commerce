@@ -275,7 +275,10 @@ Required changes:
   `https://shop.example.com/api/v1/payments/webhooks/aba-payway`. Verified
   webhook deliveries are deduplicated in `payment_webhook_events` (added by
   Alembic revision `9c4f2b7a1d68`); duplicate replays receive `200` with
-  `"duplicate": true`.
+  `"duplicate": true`. Alembic revision `5f8a2c4d7e91` adds
+  `orders.idempotency_key` and `coupon_redemptions` for checkout idempotency and
+  per-customer coupon limits; the API entrypoint applies both migrations on
+  start when `RUN_MIGRATIONS=true`.
 - `SMTP_*` and Firebase settings if you use email or push notifications.
 - `IMAGE_PREFIX` defaults to `ghcr.io/sethayous/e-commerce`; CD overrides it
   together with `IMAGE_TAG` on every deployment. `IMAGE_TAG=latest` allows a

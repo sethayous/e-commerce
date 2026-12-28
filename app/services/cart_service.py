@@ -243,6 +243,7 @@ class CartService:
         coupon = await self._coupons.get_valid_coupon(
             code,
             subtotal=subtotal,
+            user_id=user_id,
         )
         return await self._carts.update(
             cart,

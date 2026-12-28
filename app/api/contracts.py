@@ -23,6 +23,7 @@ from pydantic import (
 from app.core.security.password_policy import validate_password_strength
 from app.models.enums.order import OrderStatus
 from app.models.enums.payment import PaymentProvider, PaymentStatus
+from app.schemas.order import normalize_idempotency_key
 
 
 class ProfileUpdateRequest(BaseModel):
@@ -119,7 +120,18 @@ class PaymentCompletionRequest(BaseModel):
 
 
 class RefundPaymentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     amount: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=2)
+    currency: str | None = Field(
+        default=None, min_length=3, max_length=3, pattern=r"^[A-Za-z]{3}$"
+    )
+    idempotency_key: str | None = Field(default=None, max_length=128)
+
+    @field_validator("idempotency_key")
+    @classmethod
+    def validate_idempotency_key(cls, value: str | None) -> str | None:
+        return normalize_idempotency_key(value)
 
 
 class AbaPaymentSubmissionResponse(BaseModel):

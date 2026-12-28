@@ -119,5 +119,18 @@ class OrderRepository(BaseRepository[Order]):
             for status, count in result.all()
         }
 
+    async def get_by_user_idempotency_key(
+        self, user_id: UUID, idempotency_key: str
+    ) -> Order | None:
+        result = await self._db.execute(
+            select(Order)
+            .where(
+                Order.user_id == user_id,
+                Order.idempotency_key == idempotency_key,
+            )
+            .options(*_order_options())
+        )
+        return result.unique().scalar_one_or_none()
+
     async def order_number_exists(self, order_number: str) -> bool:
         return await self.exists([Order.order_number == order_number.strip()])

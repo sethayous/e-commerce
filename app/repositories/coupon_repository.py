@@ -77,6 +77,16 @@ class CouponRepository(BaseRepository[Coupon]):
             limit=limit,
         )
 
+    async def decrement_usage(self, coupon_id: UUID) -> bool:
+        """Release one confirmed redemption without letting usage go negative."""
+        result = await self._db.execute(
+            update(Coupon)
+            .where(Coupon.id == coupon_id, Coupon.current_uses > 0)
+            .values(current_uses=Coupon.current_uses - 1)
+        )
+        await self._db.flush()
+        return bool(cast(CursorResult[Any], result).rowcount)
+
     async def increment_usage(
         self,
         coupon_id: UUID,
