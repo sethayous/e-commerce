@@ -9,6 +9,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions.http import ValidationException
@@ -19,6 +20,7 @@ from app.models.enums.order import OrderStatus
 from app.models.orders.order import Order
 from app.models.orders.order_item import OrderItem
 from app.repositories.analytics_repository import BehaviorEventRepository
+from app.repositories.product_repository import ProductRepository
 
 logger = logging.getLogger(__name__)
 
@@ -46,15 +48,62 @@ class AnalyticsService:
         product_id: UUID | None = None,
         session_id: str | None = None,
         metadata: dict | None = None,
+        dedupe_key: str | None = None,
     ) -> None:
+        if product_id is not None:
+            product = await ProductRepository(self._db).get_by_id(product_id)
+            if product is None:
+                raise ValidationException("Unknown product_id")
         await self._events.create(
             event_type=event_type,
             user_id=user_id,
             product_id=product_id,
             session_id=session_id.strip() if session_id else None,
+            dedupe_key=dedupe_key,
             event_data=metadata or {},
             refresh=False,
         )
+
+    async def record_purchase(self, order: Order) -> int:
+        """Record one idempotent purchase event per ordered item.
+
+        Called from server-side paid transitions (online completion, vendor
+        KHQR confirmation, and cash-on-delivery collection) rather than from
+        untrusted browser payloads.
+        """
+        created = 0
+        for item in sorted(order.items or [], key=lambda entry: str(entry.id)):
+            dedupe_key = f"purchase:{order.id}:{item.id}"
+            exists = await self._events.exists(
+                [BehaviorEvent.dedupe_key == dedupe_key]
+            )
+            if exists:
+                continue
+            event_data = {
+                "order_id": str(order.id),
+                "order_number": order.order_number,
+                "variant_id": (
+                    str(item.variant_id) if item.variant_id is not None else None
+                ),
+                "quantity": item.quantity,
+                "total_price": str(item.total_price),
+            }
+            try:
+                async with self._db.begin_nested():
+                    await self._events.create(
+                        event_type=EventType.PURCHASE,
+                        user_id=order.user_id,
+                        product_id=item.product_id,
+                        session_id=None,
+                        dedupe_key=dedupe_key,
+                        event_data=event_data,
+                        refresh=False,
+                    )
+                created += 1
+            except IntegrityError:
+                # A concurrent paid transition already recorded this item.
+                continue
+        return created
 
     async def get_revenue_summary(self, days: int = 30) -> dict:
         days = self._bounded(days, "days", minimum=1, maximum=366)

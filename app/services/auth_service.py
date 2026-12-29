@@ -182,6 +182,7 @@ class AuthService:
                 stored.family_id,
                 user_id=stored.user_id,
             )
+            await self._bump_token_version(stored.user_id)
             logger.warning(
                 "Refresh token reuse detected for user %s; revoked family %s",
                 stored.user_id,
@@ -204,6 +205,16 @@ class AuthService:
             ip_address=ip_address or stored.ip_address,
         )
 
+    async def _bump_token_version(self, user_id: UUID) -> None:
+        """Advance the per-user access-token version, revoking issued tokens."""
+        user = await self._users.get_by_id(user_id)
+        if user is not None:
+            await self._users.update(
+                user,
+                token_version=user.token_version + 1,
+                refresh=False,
+            )
+
     async def logout(self, refresh_token: str) -> None:
         stored = await self._tokens.get_by_hash(
             _hash_token(refresh_token),
@@ -214,9 +225,11 @@ class AuthService:
                 stored.family_id,
                 user_id=stored.user_id,
             )
+            await self._bump_token_version(stored.user_id)
 
     async def logout_all_devices(self, user_id: UUID) -> None:
         await self._tokens.revoke_all_for_user(user_id)
+        await self._bump_token_version(user_id)
 
     async def list_active_sessions(self, user_id: UUID) -> list[RefreshToken]:
         return await self._tokens.list_active_for_user(user_id)
@@ -226,6 +239,7 @@ class AuthService:
         if token is None or token.user_id != user_id:
             return
         await self._tokens.revoke_family(token.family_id, user_id=user_id)
+        await self._bump_token_version(user_id)
 
     async def _issue_tokens(
         self,
@@ -235,7 +249,11 @@ class AuthService:
         user_agent: str | None = None,
         ip_address: str | None = None,
     ) -> TokenPair:
-        access_token = create_access_token(user.id, role=user.role)
+        access_token = create_access_token(
+            user.id,
+            role=user.role,
+            token_version=user.token_version,
+        )
         refresh_token = create_refresh_token(user.id)
 
         expire_days = int(getattr(settings, "REFRESH_TOKEN_EXPIRE_DAYS", 30))

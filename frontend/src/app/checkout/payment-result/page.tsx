@@ -14,7 +14,7 @@ import {
 import { api } from "@/src/lib/api-client";
 import { useHasHydrated, useIsAuthenticated } from "@/src/store/auth-store";
 import { useCartStore } from "@/src/store/cart-store";
-import type { OrderResponse, PaymentProvider } from "@/src/types/api";
+import type { PaymentProvider } from "@/src/types/api";
 
 type ResultState = "checking" | "success" | "pending" | "cancelled" | "error";
 
@@ -35,28 +35,6 @@ const PROVIDER_LABELS: Record<ResultProvider, string> = {
 
 function delay(milliseconds: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, milliseconds));
-}
-
-async function trackPurchaseOnce(order: OrderResponse): Promise<void> {
-  const storageKey = `phsarkhmer-purchase-${order.id}`;
-  if (window.sessionStorage.getItem(storageKey)) return;
-
-  await Promise.allSettled(
-    order.items.map((item) =>
-      api.analytics.track(
-        "purchase",
-        item.product_id,
-        {
-          order_id: order.id,
-          variant_id: item.variant_id,
-          quantity: item.quantity,
-          total_price: item.total_price,
-        },
-        true,
-      ),
-    ),
-  );
-  window.sessionStorage.setItem(storageKey, "1");
 }
 
 function PaymentResultContent() {
@@ -147,8 +125,6 @@ function PaymentResultContent() {
           });
 
           if (payment.status === "succeeded") {
-            const order = await api.orders.get(verifiedOrderId);
-            await trackPurchaseOnce(order);
             if (!active) return;
             setState("success");
             setMessage(

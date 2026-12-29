@@ -85,12 +85,16 @@ def _create_token(
     )
 
 
-def create_access_token(user_id: UUID, role: str) -> str:
+def create_access_token(
+    user_id: UUID,
+    role: str,
+    token_version: int = 0,
+) -> str:
     return _create_token(
         subject=user_id,
         token_type=TokenType.ACCESS,
         expires_delta=timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES),
-        additional_claims={"role": role},
+        additional_claims={"role": role, "ver": token_version},
     )
 
 
@@ -141,8 +145,13 @@ def decode_token(token: str, expected_type: TokenType) -> TokenPayload:
     if not sub:
         raise UnauthorizedException("Token missing subject claim")
 
+    reserved_claims = {"sub", "type", "role", "iat", "exp", "jti"}
+    extra_claims = {
+        key: value for key, value in payload.items() if key not in reserved_claims
+    }
     return TokenPayload(
         sub=sub,
         token_type=TokenType(token_type),
         role=payload.get("role", "customer"),
+        **extra_claims,
     )

@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import logging
 import secrets
 import string
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config.settings import settings
 from app.core.exceptions.http import (
     NotFoundException,
     PaymentException,
@@ -34,6 +36,8 @@ from app.services.common import money
 from app.services.coupon_service import CouponService
 from app.services.inventory_service import InventoryService
 from app.services.product_variant_service import ProductVariantService
+
+logger = logging.getLogger(__name__)
 
 _MAX_CART_ITEM_QUANTITY = 100
 _FULFILLMENT_RANK = {
@@ -240,6 +244,9 @@ class OrderService:
         order = await self._orders.get_with_details(order_id, for_update=True)
         if order is None:
             raise NotFoundException("Order", order_id)
+        payment = await self._payments.get_by_order_id(order_id)
+        if payment is not None:
+            order.payment = payment
         if order.status not in {OrderStatus.PENDING, OrderStatus.CONFIRMED}:
             raise ValidationException(
                 f"Order in '{order.status}' status cannot be confirmed"
@@ -307,6 +314,8 @@ class OrderService:
         order.status = OrderStatus.CONFIRMED
         self._db.add(order)
         await self._db.flush()
+        if paid:
+            await self._record_paid_order_event(order.id)
         return await self.get_order(order.id)
 
     async def mark_aba_payments_submitted(self, order_id: UUID, user_id: UUID) -> Order:
@@ -385,6 +394,7 @@ class OrderService:
             await self._sync_parent_order(order.id)
             await self._sync_parent_payment(order.id)
             await self._db.flush()
+            await self._record_paid_order_event(order.id)
             refreshed = await self._fulfillments.get_for_vendor_order(
                 vendor_id, order_id
             )
@@ -445,6 +455,7 @@ class OrderService:
         await self._sync_parent_order(order.id)
         await self._sync_parent_payment(order.id)
         await self._db.flush()
+        await self._record_paid_order_event(order.id)
         refreshed = await self._fulfillments.get_for_vendor_order(vendor_id, order_id)
         return refreshed or fulfillment
 
@@ -458,6 +469,9 @@ class OrderService:
         order = await self._orders.get_with_details(order_id, for_update=True)
         if order is None or (user_id is not None and order.user_id != user_id):
             raise NotFoundException("Order", order_id)
+        payment = await self._payments.get_by_order_id(order_id)
+        if payment is not None:
+            order.payment = payment
         if order.status == OrderStatus.CANCELLED:
             return order
         if order.status == OrderStatus.REFUNDED:
@@ -589,6 +603,7 @@ class OrderService:
         await self._sync_parent_order(order_id)
         await self._sync_parent_payment(order_id)
         await self._db.flush()
+        await self._record_paid_order_event(order_id)
         refreshed = await self._fulfillments.get_for_vendor_order(vendor_id, order_id)
         return refreshed or fulfillments[0]
 
@@ -667,6 +682,7 @@ class OrderService:
         await self._sync_parent_order(order_id)
         await self._sync_parent_payment(order_id)
         await self._db.flush()
+        await self._record_paid_order_event(order_id)
         return await self.get_order(order.id)
 
     async def sync_shipment_status(
@@ -753,7 +769,63 @@ class OrderService:
         await self._sync_parent_order(order_id)
         await self._sync_parent_payment(order_id)
         await self._db.flush()
+        await self._record_paid_order_event(order_id)
         return await self.get_order(order.id)
+
+    async def expire_stale_unpaid_orders(
+        self,
+        *,
+        limit: int | None = None,
+        now: datetime | None = None,
+    ) -> dict[str, int]:
+        """Cancel old unpaid orders individually, restoring stock and coupons."""
+        batch_size = (
+            settings.UNPAID_ORDER_EXPIRY_BATCH_SIZE if limit is None else limit
+        )
+        if batch_size < 1:
+            raise ValidationException("limit must be positive")
+        batch_size = min(batch_size, 1000)
+        current = now or datetime.now(UTC)
+        if current.tzinfo is None:
+            current = current.replace(tzinfo=UTC)
+        cutoff = current - timedelta(minutes=settings.UNPAID_ORDER_EXPIRY_MINUTES)
+        candidates = await self._orders.get_stale_unpaid_orders(
+            cutoff, limit=batch_size
+        )
+        result = {
+            "examined": len(candidates),
+            "cancelled": 0,
+            "skipped": 0,
+            "failed": 0,
+        }
+        for order_id in candidates:
+            try:
+                async with self._db.begin_nested():
+                    cancelled = await self.cancel_order(order_id)
+                if cancelled.status == OrderStatus.CANCELLED:
+                    result["cancelled"] += 1
+                else:
+                    result["skipped"] += 1
+            except (NotFoundException, ValidationException):
+                result["skipped"] += 1
+            except Exception:
+                result["failed"] += 1
+                logger.exception(
+                    "Failed to expire stale unpaid order %s", order_id, exc_info=True
+                )
+        return result
+
+    async def _record_paid_order_event(self, order_id: UUID) -> None:
+        payment = await self._payments.get_by_order_id(order_id)
+        if payment is None or payment.status != PaymentStatus.SUCCEEDED:
+            return
+        order = await self._orders.get_with_details(order_id)
+        if order is None:
+            return
+        order.payment = payment
+        from app.services.analytics_service import AnalyticsService
+
+        await AnalyticsService(self._db).record_purchase(order)
 
     async def apply_full_refund_payment(
         self, order_id: UUID, *, performed_by: UUID | None = None

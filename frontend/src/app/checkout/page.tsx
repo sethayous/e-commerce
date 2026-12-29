@@ -122,24 +122,6 @@ function submitProviderForm(action: PaymentAction): void {
   form.submit();
 }
 
-async function trackPurchase(order: OrderResponse): Promise<void> {
-  await Promise.allSettled(
-    order.items.map((item) =>
-      api.analytics.track(
-        "purchase",
-        item.product_id,
-        {
-          order_id: order.id,
-          variant_id: item.variant_id,
-          quantity: item.quantity,
-          total_price: item.total_price,
-        },
-        true,
-      ),
-    ),
-  );
-}
-
 export default function CheckoutPage() {
   const [currentStep, setCurrentStep] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -318,7 +300,6 @@ export default function CheckoutPage() {
         return;
       }
 
-      await trackPurchase(createdOrder);
       clearCartState();
       toast.success("Order placed successfully!");
       router.push(`/dashboard/orders/${createdOrder.id}?success=true`);
@@ -358,7 +339,6 @@ export default function CheckoutPage() {
         if (payment.status !== "succeeded") {
           throw new Error("PayPal has not completed this card payment.");
         }
-        await trackPurchase(pendingPayment.order);
         toast.success("Card payment completed successfully!");
         router.push(
           `/dashboard/orders/${pendingPayment.order.id}?success=true`,

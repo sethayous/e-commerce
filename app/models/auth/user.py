@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import UUID, Boolean, DateTime, Enum, String
+from sqlalchemy import UUID, Boolean, DateTime, Enum, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database.session import Base
@@ -49,6 +49,9 @@ class User(TimestampMixin, Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     is_email_verified: Mapped[bool] = mapped_column(
         Boolean, default=False, nullable=False
+    )
+    token_version: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
     )
     avatar_url: Mapped[Optional[str]] = mapped_column(String(500))
     aba_qr_url: Mapped[Optional[str]] = mapped_column(String(500))

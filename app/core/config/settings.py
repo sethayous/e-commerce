@@ -105,6 +105,12 @@ class Settings(BaseSettings):
     REDIS_DB: int = Field(default=0, ge=0)
     CACHE_TTL_SECONDS: int = Field(default=300, ge=1)
 
+    # Stale unpaid-order expiry (Celery beat)
+    UNPAID_ORDER_EXPIRY_ENABLED: bool = True
+    UNPAID_ORDER_EXPIRY_MINUTES: int = Field(default=60, ge=1, le=43200)
+    UNPAID_ORDER_EXPIRY_BATCH_SIZE: int = Field(default=100, ge=1, le=1000)
+    UNPAID_ORDER_EXPIRY_INTERVAL_MINUTES: int = Field(default=15, ge=1, le=60)
+
     # RabbitMQ / Celery
     RABBITMQ_HOST: str = "localhost"
     RABBITMQ_PORT: int = Field(default=5672, ge=1, le=65535)

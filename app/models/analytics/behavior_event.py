@@ -33,6 +33,7 @@ class BehaviorEvent(Base):
         Index("ix_behavior_user_product", "user_id", "product_id"),
         Index("ix_behavior_created_at", "created_at"),
         Index("ix_behavior_event_type", "event_type"),
+        Index("ix_behavior_events_dedupe_key", "dedupe_key", unique=True),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -46,6 +47,7 @@ class BehaviorEvent(Base):
         ForeignKey("products.id", ondelete="SET NULL")
     )
     event_type: Mapped[EventType] = mapped_column(Enum(EventType), nullable=False)
+    dedupe_key: Mapped[Optional[str]] = mapped_column(String(128))
     event_data: Mapped[Optional[dict]] = mapped_column(
         MutableDict.as_mutable(JSONType)
     )  # search query, referrer, etc.

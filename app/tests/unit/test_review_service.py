@@ -250,14 +250,70 @@ class TestModerationAndHelpful:
     async def test_mark_helpful_increments_counter(self, db):
         vendor = await _user(db, UserRole.VENDOR)
         customer = await _user(db)
+        voter = await _user(db)
         product = await _product(db, vendor.id)
 
         service = ReviewService(db)
         review = await service.submit_review(customer.id, product.id, rating=5)
         assert review.helpful_votes == 0
 
-        updated = await service.mark_helpful(review.id, user_id=None)
+        updated = await service.mark_helpful(review.id, user_id=voter.id)
         assert updated.helpful_votes == 1
+
+        duplicate = await service.mark_helpful(review.id, user_id=voter.id)
+        assert duplicate.helpful_votes == 1
+
+        other_voter = await _user(db)
+        second = await service.mark_helpful(review.id, user_id=other_voter.id)
+        assert second.helpful_votes == 2
+
+    @pytest.mark.asyncio
+    async def test_mark_helpful_requires_user_and_approved_review(self, db):
+        from app.core.exceptions.http import NotFoundException
+
+        vendor = await _user(db, UserRole.VENDOR)
+        customer = await _user(db)
+        product = await _product(db, vendor.id)
+
+        service = ReviewService(db)
+        review = await service.submit_review(customer.id, product.id, rating=5)
+
+        with pytest.raises(ValidationException):
+            await service.mark_helpful(review.id, user_id=None)  # type: ignore[arg-type]
+
+        await service.moderate_review(review.id, approved=False)
+        with pytest.raises(NotFoundException):
+            await service.mark_helpful(review.id, user_id=customer.id)
+
+    @pytest.mark.asyncio
+    async def test_update_review_resets_approval_and_preserves_verification(self, db):
+        from app.schemas.review import ReviewUpdateRequest
+
+        vendor = await _user(db, UserRole.VENDOR)
+        customer = await _user(db)
+        product = await _product(db, vendor.id)
+        await _delivered_order(db, customer.id, vendor.id, product.id)
+
+        service = ReviewService(db)
+        review = await service.submit_review(
+            customer.id, product.id, rating=5, title="  Great  ", body="  Body  "
+        )
+        assert review.is_verified_purchase is True
+        assert review.title == "Great"
+        assert review.body == "Body"
+
+        updated = await service.update(
+            review.id,
+            customer.id,
+            ReviewUpdateRequest(rating=2, title="  Changed  ", body=""),
+        )
+        assert updated.is_approved is False
+        assert updated.is_verified_purchase is True
+        assert updated.rating == 2
+        assert updated.title == "Changed"
+        assert updated.body is None
+        await db.refresh(product)
+        assert product.review_count == 0
 
     @pytest.mark.asyncio
     async def test_moderate_reject_updates_rating(self, db):
@@ -283,3 +339,47 @@ class TestModerationAndHelpful:
         p = result.scalar_one()
         assert float(p.average_rating) == pytest.approx(5.0, abs=0.01)
         assert p.review_count == 1
+
+    @pytest.mark.asyncio
+    async def test_mark_helpful_tolerates_concurrent_vote_race(self, db, monkeypatch):
+        from sqlalchemy.exc import IntegrityError
+
+        vendor = await _user(db, UserRole.VENDOR)
+        customer = await _user(db)
+        voter = await _user(db)
+        product = await _product(db, vendor.id)
+        service = ReviewService(db)
+        review = await service.submit_review(customer.id, product.id, rating=5)
+
+        async def duplicate_vote(*_args, **_kwargs):
+            raise IntegrityError("insert", {}, Exception("unique constraint"))
+
+        monkeypatch.setattr(service._reviews, "add_helpful_vote", duplicate_vote)
+        result = await service.mark_helpful(review.id, voter.id)
+        assert result.helpful_votes == 0
+
+    @pytest.mark.asyncio
+    async def test_service_bounds_review_content_on_submit_and_update(self, db):
+        from app.schemas.review import ReviewUpdateRequest
+
+        vendor = await _user(db, UserRole.VENDOR)
+        customer = await _user(db)
+        product = await _product(db, vendor.id)
+        service = ReviewService(db)
+
+        with pytest.raises(ValidationException):
+            await service.submit_review(
+                customer.id, product.id, rating=5, body="x" * 5001
+            )
+        with pytest.raises(ValidationException):
+            await service.submit_review(
+                customer.id, product.id, rating=5, title="x" * 256
+            )
+
+        review = await service.submit_review(customer.id, product.id, rating=5)
+        with pytest.raises(ValidationException):
+            await service.update(
+                review.id,
+                customer.id,
+                ReviewUpdateRequest.model_construct(title="x" * 300),
+            )

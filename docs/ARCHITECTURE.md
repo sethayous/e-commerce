@@ -108,15 +108,25 @@ app/main.py (app factory, middleware, health, static mount)
   cookie scoped to `/api` (`Secure` is forced in staging/production). Refresh
   tokens are persisted server-side (`refresh_tokens`) with a `family_id`:
   rotation issues a new token in the same family, and replaying a revoked or
-  rotated token revokes the entire family. Login, refresh, and logout validate
-  browser `Origin`/`Referer`/Fetch Metadata against the configured frontend
-  and CORS origins. Changing a password enforces the shared password policy
-  (`app/core/security/password_policy.py`), rejects reuse of the current
-  password, revokes all refresh tokens for the account, and clears the refresh
-  cookie with a `Cache-Control: no-store` response. Role-based dependencies
-  (`CurrentUser`, `AdminUser`, `VendorUser`, `CustomerUser`, `SuperAdminUser`)
-  live in `app/core/security/dependencies.py`; sessions can be listed and
-  revoked.
+  rotated token revokes the entire family. Access tokens embed the user's
+  `token_version` (`ver`) and `get_current_user` rejects missing, malformed, or
+  stale versions; password changes, deactivation, role changes, logout,
+  logout-all, session revocation, and refresh-token reuse bump it. Login, refresh,
+  and logout validate browser `Origin`/`Referer`/Fetch Metadata against the
+  configured frontend and CORS origins. Changing a password enforces the shared
+  password policy (`app/core/security/password_policy.py`), rejects reuse of the
+  current password, revokes all refresh tokens for the account, and clears the
+  refresh cookie with a `Cache-Control: no-store` response. Role-based
+  dependencies (`CurrentUser`, `AdminUser`, `VendorUser`, `CustomerUser`,
+  `SuperAdminUser`) live in `app/core/security/dependencies.py`; sessions can be
+  listed and revoked.
+- `app/core/security/route_rate_limit.py` provides Redis-backed per-route
+  rate limits with the same fail-open behavior. Analytics ingestion limits by
+  user, resolved client IP, and session; chatbot routes limit by user, hashed
+  guest capability token, and client IP; review submission, update, delete,
+  helpful-vote, and moderation routes are also limited. Strict Pydantic schemas
+  reject unknown fields and bound metadata (keys, depth, string length, total
+  bytes), chatbot messages, and review content.
 - Image uploads use `app/core/security/uploads.py` to enforce JPEG/PNG/WebP
   content types, a 5 MB limit, non-empty content, and matching magic bytes.
   Uploads are written with safe, collision-resistant filenames and commit before
@@ -138,16 +148,20 @@ app/main.py (app factory, middleware, health, static mount)
 Alembic revisions (starting at `b4d13e471d9c`) create and evolve the schema in
 PostgreSQL:
 
-- Users, roles, addresses, refresh tokens (with rotation families), saved
-  payment methods, push devices.
+- Users (including `token_version`), roles, addresses, refresh tokens (with
+  rotation families), saved payment methods, push devices.
 - Categories, products, product images, product variants, inventory per
-  variant, inventory transactions, reviews, wishlist items.
+  variant, inventory transactions, reviews, per-user helpful votes
+  (`review_helpful_votes`, unique on `(review_id, user_id)`), wishlist items.
 - Carts and cart items, coupons, coupon redemptions (`coupon_redemptions`,
   unique per coupon/order for per-customer limits), orders (including per-user
   `idempotency_key`, unique on `(user_id, idempotency_key)`), order items,
   per-vendor order fulfillments, payments, payment webhook idempotency events
   (`payment_webhook_events`, unique on `(provider, event_id)`), shipments.
-- Analytics behavior events and chatbot conversations.
+- Analytics behavior events (with nullable unique `dedupe_key` for idempotent
+  server-side purchase events) and chatbot conversations (unique `session_id`,
+  nullable `user_id` owner, and SHA-256 `guest_token_hash` for guest capability
+  tokens).
 
 Runtime uses `settings.ASYNC_DATABASE_URL` (`postgresql+asyncpg://...`);
 Alembic uses `settings.SYNC_DATABASE_URL` (`postgresql+psycopg://...`) in
@@ -158,11 +172,16 @@ Alembic uses `settings.SYNC_DATABASE_URL` (`postgresql+psycopg://...`) in
 - `app/workers/tasks.py` defines the Celery app (`broker` on RabbitMQ, results
   in Redis). Task queues are `default`, `emails`, `payments`, and `ml`.
   Beat schedules nightly recommendation training (02:00 UTC), hourly low-stock
-  checks, and daily expired-cart cleanup (03:00 UTC).
+  checks, daily expired-cart cleanup (03:00 UTC), and stale unpaid-order expiry
+  every `UNPAID_ORDER_EXPIRY_INTERVAL_MINUTES` (default 15 minutes).
 - Tasks include sending order/welcome emails, sending order-status push
   notifications through FCM (when configured), inventory checks, cart cleanup,
-  and ML training. Payment webhooks are verified and handled by the API
-  payment service; the Celery payment task is a reserved hook.
+  stale unpaid-order expiry, idempotent purchase analytics backfill
+  (`track_purchase_event`), and ML training. Payment webhooks are verified and
+  handled by the API payment service; the Celery payment task is a reserved
+  hook. Stale-order expiry reuses `OrderService.cancel_order` per order in a
+  savepoint, restoring stock and coupon usage once while skipping paid,
+  fulfilled, or shipped orders and isolating per-order failures.
 - `app/ml/` contains the hybrid recommendation engine, preprocessing, training,
   evaluation, and artifact storage. Heavy dependencies (`numpy`, `pandas`,
   `scipy`, `scikit-learn`) live only in `requirements/ml.txt` and
@@ -232,6 +251,12 @@ Alembic uses `settings.SYNC_DATABASE_URL` (`postgresql+psycopg://...`) in
   `frontend/src/lib/checkout-idempotency.ts`, sends it in the checkout request,
   and retains it across failed/retried submissions until checkout succeeds so
   network retries replay the same order.
+- Chatbot widget requests include the stored guest capability token
+  (`X-Chatbot-Token`) and rotate to a fresh conversation (with a fresh guest
+  token) when a session cannot be accessed by the current guest or signed-in
+  account. Checkout and payment-result pages no longer send client-side
+  `purchase` analytics events; the browser client's event type excludes
+  `purchase`, and purchases are recorded server-side when payment confirms.
 - OpenAPI types in `frontend/src/types/openapi.d.ts` are regenerated with
   `npm run generate:api` against a running API.
 - Frontend tests use Vitest + jsdom (`frontend/src/__tests__/`); layout mocks

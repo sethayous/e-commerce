@@ -2216,8 +2216,27 @@ export interface components {
             /**
              * Role
              * @default user
+             * @constant
              */
-            role: string;
+            role: "user";
+            /** Content */
+            content: string;
+            /** Metadata */
+            metadata?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /**
+         * ChatbotClientMessage
+         * @description A client-authored message; clients may only submit user messages.
+         */
+        ChatbotClientMessage: {
+            /**
+             * Role
+             * @default user
+             * @constant
+             */
+            role: "user";
             /** Content */
             content: string;
             /** Metadata */
@@ -2230,9 +2249,7 @@ export interface components {
             /** Session Id */
             session_id: string;
             /** Messages */
-            messages?: {
-                [key: string]: unknown;
-            }[];
+            messages?: components["schemas"]["ChatbotClientMessage"][];
         };
         /** ChatbotConversationResponse */
         ChatbotConversationResponse: {
@@ -2253,6 +2270,8 @@ export interface components {
             is_resolved: boolean;
             /** Satisfaction Rating */
             satisfaction_rating?: number | null;
+            /** Guest Token */
+            guest_token?: string | null;
             /**
              * Created At
              * Format: date-time
@@ -2267,13 +2286,28 @@ export interface components {
         /** ChatbotConversationUpdateRequest */
         ChatbotConversationUpdateRequest: {
             /** Messages */
-            messages?: {
-                [key: string]: unknown;
-            }[] | null;
+            messages?: components["schemas"]["ChatbotStoredMessageInput"][] | null;
             /** Is Resolved */
             is_resolved?: boolean | null;
             /** Satisfaction Rating */
             satisfaction_rating?: number | null;
+        };
+        /**
+         * ChatbotStoredMessageInput
+         * @description Admin-supplied stored message payload.
+         */
+        ChatbotStoredMessageInput: {
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "user" | "assistant" | "system" | "tool";
+            /** Content */
+            content: string;
+            /** Metadata */
+            metadata?: {
+                [key: string]: unknown;
+            } | null;
         };
         /** CheckoutRequest */
         CheckoutRequest: {
@@ -7171,7 +7205,9 @@ export interface operations {
     get_or_create_conversation_api_v1_chatbot_conversations_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "X-Chatbot-Token"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -7204,7 +7240,9 @@ export interface operations {
     get_conversation_api_v1_chatbot_sessions__session_id__get: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "X-Chatbot-Token"?: string | null;
+            };
             path: {
                 session_id: string;
             };
@@ -7235,7 +7273,9 @@ export interface operations {
     append_message_api_v1_chatbot_sessions__session_id__messages_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "X-Chatbot-Token"?: string | null;
+            };
             path: {
                 session_id: string;
             };
@@ -8101,3 +8141,4 @@ export interface operations {
         };
     };
 }
+

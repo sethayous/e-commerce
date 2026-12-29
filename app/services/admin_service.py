@@ -10,6 +10,7 @@ from app.core.exceptions.http import ConflictException, NotFoundException
 from app.core.security.tokens import hash_password
 from app.models.auth.user import User
 from app.models.enums.user import UserRole
+from app.repositories.refresh_token_repository import RefreshTokenRepository
 from app.repositories.reporting_repository import ReportingRepository
 from app.repositories.user_repository import UserRepository
 
@@ -18,6 +19,16 @@ class AdminService:
     def __init__(self, db: AsyncSession) -> None:
         self._users = UserRepository(db)
         self._reports = ReportingRepository(db)
+        self._tokens = RefreshTokenRepository(db)
+
+    async def _set_account_active(self, user: User, is_active: bool) -> User:
+        values: dict[str, object] = {"is_active": is_active}
+        if not is_active:
+            values["token_version"] = user.token_version + 1
+        updated = await self._users.update(user, values)
+        if not is_active:
+            await self._tokens.revoke_all_for_user(user.id)
+        return updated
 
     async def create_vendor(
         self,
@@ -66,7 +77,7 @@ class AdminService:
         vendor = await self._users.get_by_id(vendor_id)
         if vendor is None or vendor.role != UserRole.VENDOR:
             raise NotFoundException("Vendor", vendor_id)
-        return await self._users.update(vendor, is_active=is_active)
+        return await self._set_account_active(vendor, is_active)
 
     async def list_customers(
         self,
@@ -87,7 +98,7 @@ class AdminService:
         customer = await self._users.get_by_id(customer_id)
         if customer is None or customer.role != UserRole.CUSTOMER:
             raise NotFoundException("Customer", customer_id)
-        return await self._users.update(customer, is_active=is_active)
+        return await self._set_account_active(customer, is_active)
 
     async def platform_metrics(self) -> dict:
         return await self._reports.platform_metrics(days=30)

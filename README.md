@@ -144,8 +144,10 @@ http://localhost:3000.
      and the vendor confirms receipt. `ABA_PAYWAY_*` settings cover the direct
      PayWay gateway.
 5. After checkout, use `/dashboard` for profile and password, saved addresses,
-   orders and order detail, wishlist, and payment methods. Successful purchases
-   also record recommendation and analytics behavior events.
+   orders and order detail, wishlist, and payment methods. Paid orders record
+   recommendation behavior and server-side analytics purchase events once the
+   payment is confirmed (online payment, vendor KHQR confirmation, or COD
+   delivery); checkout pages do not submit client-side `purchase` events.
 
 ### 2. Vendor portal flow
 
@@ -301,7 +303,40 @@ docs/             # architecture, deployment, seed image credits
   password with an uppercase letter and a digit that differs from the current
   one. Changing the password revokes every refresh token for the account, clears
   the refresh cookie with `Max-Age=0`, and marks the response `no-store`; the
-  profile page signs the user out to authenticate again.
+  profile page signs the user out to authenticate again. Access tokens carry
+  the user's `token_version` (`ver` claim); changing a password, deactivating an
+  account, changing a role, logging out, logging out of all devices, or
+  revoking a session bumps that version and invalidates previously issued access
+  tokens.
+- Sensitive write routes enforce Redis-backed per-actor/IP limits when
+  `ENABLE_RATE_LIMITING=true` and fail open if Redis is unavailable: analytics
+  ingestion (per user/IP/session), chatbot create/read/message endpoints (per
+  capability-token hash, user, or IP), and review submit/update/delete/helpful/
+  moderation routes.
+- Review titles are limited to 255 characters and bodies to 5000 characters,
+  and unknown fields are rejected. Editing a review returns it to pending
+  moderation while preserving verified-purchase status. Helpful votes are
+  deduplicated per user in `review_helpful_votes` and the endpoint is
+  idempotent.
+- Analytics accepts only bounded strict event payloads (client `purchase`
+  events are rejected, product IDs must exist, metadata is size/depth bounded,
+  and session IDs are validated). Purchase events are recorded server-side once
+  per order item when an order becomes paid (`purchase:<order_id>:<item_id>`
+  dedupe key).
+- Chatbot conversations bound message count (200), message length (4000
+  characters), initial messages (50), and metadata size/depth. Signed-in
+  conversations are owned by `user_id`; guest conversations receive a random
+  `X-Chatbot-Token` capability token whose SHA-256 hash is stored server-side.
+  Clients may append only `user` messages, and cross-owner reads/writes are
+  rejected.
+- Stale unpaid orders (`pending` or `confirmed`, older than
+  `UNPAID_ORDER_EXPIRY_MINUTES`, default 60) are cancelled by the Celery beat
+  task `expire-stale-unpaid-orders` every
+  `UNPAID_ORDER_EXPIRY_INTERVAL_MINUTES` (default 15), in batches of
+  `UNPAID_ORDER_EXPIRY_BATCH_SIZE` (default 100) while
+  `UNPAID_ORDER_EXPIRY_ENABLED=true`. Expiry reuses the guarded cancel flow,
+  restoring reserved/consumed stock and coupon usage once, failing pending
+  payments, and skipping paid, fulfilled, processing, or shipped orders.
 - Product, store avatar, and ABA KHQR uploads accept JPEG, PNG, or WebP files up
   to 5 MB after validating both the declared content type and file magic bytes.
   Upload rows commit explicitly before replaced vendor avatar/KHQR files are

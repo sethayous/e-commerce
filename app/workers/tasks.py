@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from typing import Any, AsyncIterator
 
 import redis.asyncio as aioredis
@@ -54,6 +55,12 @@ celery_app.conf.update(
         "cleanup-expired-carts-daily": {
             "task": "app.workers.tasks.cleanup_expired_carts",
             "schedule": crontab(hour=3, minute=0),
+        },
+        "expire-stale-unpaid-orders": {
+            "task": "app.workers.tasks.expire_stale_unpaid_orders",
+            "schedule": timedelta(
+                minutes=settings.UNPAID_ORDER_EXPIRY_INTERVAL_MINUTES
+            ),
         },
     },
 )
@@ -161,6 +168,24 @@ def cleanup_expired_carts() -> dict[str, Any]:
     return _run(execute())
 
 
+@celery_app.task(name="app.workers.tasks.expire_stale_unpaid_orders")
+def expire_stale_unpaid_orders() -> dict[str, Any]:
+    """Cancel stale unpaid orders and restore their stock and coupons."""
+    if not settings.UNPAID_ORDER_EXPIRY_ENABLED:
+        return {"status": "skipped", "reason": "unpaid_order_expiry_disabled"}
+
+    async def execute() -> dict[str, Any]:
+        from app.services.order_service import OrderService
+
+        async with _task_session() as db:
+            result = await OrderService(db).expire_stale_unpaid_orders(
+                limit=settings.UNPAID_ORDER_EXPIRY_BATCH_SIZE
+            )
+            return {"status": "completed", **result}
+
+    return _run(execute())
+
+
 @celery_app.task(
     name="app.workers.tasks.send_order_confirmation_email",
     bind=True,
@@ -194,13 +219,33 @@ def send_welcome_email(self, user_id: str) -> dict[str, str]:
 
 
 @celery_app.task(name="app.workers.tasks.track_purchase_event")
-def track_purchase_event(order_id: str) -> dict[str, str]:
-    """Reserved hook; purchase events should be emitted transactionally at checkout."""
-    return {
-        "status": "skipped",
-        "reason": "purchase_events_are_recorded_by_checkout_flow",
-        "order_id": order_id,
-    }
+def track_purchase_event(order_id: str) -> dict[str, Any]:
+    """Idempotently record purchase analytics for a paid order."""
+
+    async def execute() -> dict[str, Any]:
+        from uuid import UUID
+
+        from app.models.enums.payment import PaymentStatus
+        from app.repositories.order_repository import OrderRepository
+        from app.services.analytics_service import AnalyticsService
+
+        async with _task_session() as db:
+            order = await OrderRepository(db).get_with_details(UUID(order_id))
+            if order is None:
+                return {"status": "skipped", "reason": "order_not_found"}
+            if (
+                order.payment is None
+                or order.payment.status != PaymentStatus.SUCCEEDED
+            ):
+                return {"status": "skipped", "reason": "order_not_paid"}
+            created = await AnalyticsService(db).record_purchase(order)
+            return {
+                "status": "recorded",
+                "order_id": order_id,
+                "events_created": created,
+            }
+
+    return _run(execute())
 
 
 @celery_app.task(
