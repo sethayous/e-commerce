@@ -6,6 +6,8 @@ import { apiFetch, jsonBody } from "./client";
 
 const SESSION_KEY = "behavior_session_id";
 
+export type ClientEventType = Exclude<EventType, "purchase">;
+
 function getSessionId(): string | undefined {
   if (typeof window === "undefined") return undefined;
   let id = sessionStorage.getItem(SESSION_KEY);
@@ -18,7 +20,7 @@ function getSessionId(): string | undefined {
 
 export const analyticsApi = {
   track: async (
-    eventType: EventType,
+    eventType: ClientEventType,
     productId?: string,
     eventData?: Record<string, unknown>,
     authenticated = false,

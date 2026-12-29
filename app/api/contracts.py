@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import (
@@ -23,7 +23,18 @@ from pydantic import (
 from app.core.security.password_policy import validate_password_strength
 from app.models.enums.order import OrderStatus
 from app.models.enums.payment import PaymentProvider, PaymentStatus
+from app.schemas.chatbot import (
+    MAX_CHATBOT_MESSAGE_LENGTH,
+    normalize_chat_content,
+    normalize_chat_metadata,
+)
 from app.schemas.order import normalize_idempotency_key
+from app.schemas.review import (
+    MAX_REVIEW_BODY_LENGTH,
+    MAX_REVIEW_TITLE_LENGTH,
+    normalize_review_body,
+    normalize_review_title,
+)
 
 
 class ProfileUpdateRequest(BaseModel):
@@ -152,22 +163,52 @@ class VendorOrderStatusUpdateResponse(BaseModel):
 
 
 class ReviewSubmissionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     rating: int = Field(ge=1, le=5)
-    title: str | None = Field(default=None, max_length=255)
-    body: str | None = None
+    title: str | None = Field(default=None, max_length=MAX_REVIEW_TITLE_LENGTH)
+    body: str | None = Field(default=None, max_length=MAX_REVIEW_BODY_LENGTH)
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, value: str | None) -> str | None:
+        return normalize_review_title(value)
+
+    @field_validator("body")
+    @classmethod
+    def validate_body(cls, value: str | None) -> str | None:
+        return normalize_review_body(value)
 
 
 class ReviewModerationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     approved: bool
 
 
 class ChatMessageRequest(BaseModel):
-    role: str = Field(default="user", pattern="^(user|assistant|system|tool)$")
-    content: str = Field(min_length=1, max_length=10_000)
+    model_config = ConfigDict(extra="forbid")
+
+    role: Literal["user"] = "user"
+    content: str = Field(min_length=1, max_length=MAX_CHATBOT_MESSAGE_LENGTH)
     metadata: dict[str, Any] | None = None
+
+    @field_validator("content")
+    @classmethod
+    def validate_content(cls, value: str) -> str:
+        return normalize_chat_content(value)
+
+    @field_validator("metadata")
+    @classmethod
+    def validate_metadata(
+        cls, value: dict[str, Any] | None
+    ) -> dict[str, Any] | None:
+        return normalize_chat_metadata(value)
 
 
 class ResolveConversationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     satisfaction_rating: int | None = Field(default=None, ge=1, le=5)
 
 

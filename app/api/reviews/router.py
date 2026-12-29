@@ -1,19 +1,28 @@
 """Product-review submission, ownership, voting, and moderation endpoints."""
 
+from __future__ import annotations
+
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.common import paginated_payload
 from app.api.contracts import ReviewModerationRequest, ReviewSubmissionRequest
+from app.core.config.settings import settings
 from app.core.database.session import get_db
+from app.core.security.client_ip import resolve_client_ip
 from app.core.security.dependencies import AdminUser, CurrentUser
+from app.core.security.route_rate_limit import enforce_route_rate_limit
 from app.schemas.common import PaginatedResponse
 from app.schemas.review import ReviewResponse, ReviewUpdateRequest
 from app.services.review_service import ReviewService
 
 router = APIRouter(tags=["Reviews"])
+
+
+def _ip_key(request: Request) -> str:
+    return resolve_client_ip(request, settings.TRUSTED_PROXIES)
 
 
 @router.get(
@@ -42,9 +51,13 @@ async def list_product_reviews(
 async def create_product_review(
     product_id: UUID,
     payload: ReviewSubmissionRequest,
+    request: Request,
     current_user: CurrentUser,
     db: AsyncSession = Depends(get_db),
 ):
+    user_key = f"user:{current_user.id}"
+    await enforce_route_rate_limit(f"reviews:create:{user_key}", 5, 600)
+    await enforce_route_rate_limit(f"reviews:create:ip:{_ip_key(request)}", 20, 600)
     return await ReviewService(db).submit_review(
         current_user.id,
         product_id,
@@ -61,6 +74,7 @@ async def update_review(
     current_user: CurrentUser,
     db: AsyncSession = Depends(get_db),
 ):
+    await enforce_route_rate_limit(f"reviews:update:user:{current_user.id}", 20, 600)
     return await ReviewService(db).update(review_id, current_user.id, payload)
 
 
@@ -68,6 +82,7 @@ async def update_review(
 async def delete_review(
     review_id: UUID, current_user: CurrentUser, db: AsyncSession = Depends(get_db)
 ) -> None:
+    await enforce_route_rate_limit(f"reviews:delete:user:{current_user.id}", 20, 600)
     await ReviewService(db).delete(review_id, current_user.id)
 
 
@@ -75,6 +90,7 @@ async def delete_review(
 async def mark_helpful(
     review_id: UUID, current_user: CurrentUser, db: AsyncSession = Depends(get_db)
 ):
+    await enforce_route_rate_limit(f"reviews:helpful:user:{current_user.id}", 30, 60)
     return await ReviewService(db).mark_helpful(review_id, current_user.id)
 
 
@@ -85,4 +101,5 @@ async def moderate_review(
     current_user: AdminUser,
     db: AsyncSession = Depends(get_db),
 ):
+    await enforce_route_rate_limit(f"reviews:moderate:user:{current_user.id}", 120, 60)
     return await ReviewService(db).moderate_review(review_id, payload.approved)

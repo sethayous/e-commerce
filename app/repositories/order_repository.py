@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.interfaces import ORMOption
 
-from app.models.enums.order import OrderStatus
 from app.models.catalog.product import Product
+from app.models.enums.order import OrderStatus
+from app.models.enums.payment import PaymentStatus
 from app.models.orders.order import Order
 from app.models.orders.order_fulfillment import OrderFulfillment
 from app.models.orders.order_item import OrderItem
+from app.models.payments.payment import Payment
 from app.repositories.base import BaseRepository, PageResult
 
 
@@ -109,6 +112,47 @@ class OrderRepository(BaseRepository[Order]):
             options=[selectinload(Order.items)],
             limit=limit,
         )
+
+    async def get_stale_unpaid_orders(
+        self,
+        cutoff: datetime,
+        *,
+        limit: int = 100,
+    ) -> list[UUID]:
+        """Return IDs of old unfulfilled/unpaid orders eligible for cancellation."""
+        paid_statuses = [
+            PaymentStatus.SUCCEEDED,
+            PaymentStatus.PARTIALLY_REFUNDED,
+            PaymentStatus.REFUNDED,
+        ]
+        blocked_fulfillment_statuses = [
+            OrderStatus.PROCESSING,
+            OrderStatus.SHIPPED,
+            OrderStatus.DELIVERED,
+            OrderStatus.REFUNDED,
+        ]
+        stmt = (
+            select(Order.id)
+            .where(
+                Order.status.in_([OrderStatus.PENDING, OrderStatus.CONFIRMED]),
+                Order.created_at <= cutoff,
+                ~Order.payment.has(Payment.status.in_(paid_statuses)),
+                ~Order.fulfillments.any(
+                    OrderFulfillment.status.in_(blocked_fulfillment_statuses)
+                ),
+                ~Order.fulfillments.any(
+                    and_(
+                        OrderFulfillment.status != OrderStatus.CANCELLED,
+                        OrderFulfillment.payment_status.in_(paid_statuses),
+                    )
+                ),
+                ~Order.shipment.has(),
+            )
+            .order_by(Order.created_at.asc())
+            .limit(limit)
+        )
+        result = await self._db.execute(stmt)
+        return list(result.scalars().all())
 
     async def count_by_status(self) -> dict[str, int]:
         result = await self._db.execute(

@@ -80,17 +80,31 @@ class UserService:
         await self._users.update(
             user,
             hashed_password=hash_password(new_password),
+            token_version=user.token_version + 1,
             refresh=False,
         )
         await self._tokens.revoke_all_for_user(user_id)
 
     async def set_active(self, user_id: UUID, is_active: bool) -> User:
         user = await self._users.get_or_raise(user_id)
-        return await self._users.update(user, is_active=is_active)
+        values: dict[str, Any] = {"is_active": is_active}
+        if not is_active:
+            values["token_version"] = user.token_version + 1
+        updated = await self._users.update(user, values)
+        if not is_active:
+            await self._tokens.revoke_all_for_user(user_id)
+        return updated
 
     async def set_role(self, user_id: UUID, role: UserRole) -> User:
         user = await self._users.get_or_raise(user_id)
-        return await self._users.update(user, role=role)
+        role_changed = user.role != role
+        values: dict[str, Any] = {"role": role}
+        if role_changed:
+            values["token_version"] = user.token_version + 1
+        updated = await self._users.update(user, values)
+        if role_changed:
+            await self._tokens.revoke_all_for_user(user_id)
+        return updated
 
     async def update_email(self, user_id: UUID, email: str) -> User:
         normalized = email.strip().lower()

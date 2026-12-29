@@ -56,3 +56,34 @@ class Review(TimestampMixin, Base):
 
     user: Mapped["User"] = relationship(back_populates="reviews")
     product: Mapped["Product"] = relationship(back_populates="reviews")
+    helpful_vote_records: Mapped[list["ReviewHelpfulVote"]] = relationship(
+        back_populates="review",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class ReviewHelpfulVote(TimestampMixin, Base):
+    """Per-user deduplicated helpful vote on an approved review."""
+
+    __tablename__ = "review_helpful_votes"
+    __table_args__ = (
+        UniqueConstraint(
+            "review_id",
+            "user_id",
+            name="uq_review_helpful_vote_review_user",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    review_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("reviews.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+
+    review: Mapped["Review"] = relationship(back_populates="helpful_vote_records")
+    user: Mapped["User"] = relationship()

@@ -6,6 +6,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions.http import (
@@ -21,7 +22,12 @@ from app.models.orders.order_item import OrderItem
 from app.repositories.base import PageResult
 from app.repositories.product_repository import ProductRepository
 from app.repositories.review_repository import ReviewRepository
-from app.schemas.review import ReviewCreateRequest, ReviewUpdateRequest
+from app.schemas.review import (
+    ReviewCreateRequest,
+    ReviewUpdateRequest,
+    normalize_review_body,
+    normalize_review_title,
+)
 from app.services.common import money
 
 
@@ -43,6 +49,11 @@ class ReviewService:
     ) -> Review:
         if not 1 <= rating <= 5:
             raise ValidationException("Rating must be between 1 and 5")
+        try:
+            title = normalize_review_title(title)
+            body = normalize_review_body(body)
+        except ValueError as exc:
+            raise ValidationException(str(exc)) from exc
 
         product = await self._products.get_by_id(product_id)
         if product is None or not product.is_active:
@@ -105,7 +116,19 @@ class ReviewService:
         values = payload.model_dump(exclude_unset=True)
         if not values:
             raise ValidationException("At least one review field must be provided")
-        values["is_approved"] = True
+        if "rating" in values and (
+            values["rating"] is None or not 1 <= values["rating"] <= 5
+        ):
+            raise ValidationException("Rating must be between 1 and 5")
+        try:
+            if "title" in values:
+                values["title"] = normalize_review_title(values["title"])
+            if "body" in values:
+                values["body"] = normalize_review_body(values["body"])
+        except ValueError as exc:
+            raise ValidationException(str(exc)) from exc
+        # Edited content returns to moderation; purchase verification stays intact.
+        values["is_approved"] = False
         review = await self._reviews.update(review, values)
 
         product = await self._products.get_or_raise(review.product_id)
@@ -121,17 +144,26 @@ class ReviewService:
         await self._reviews.delete(review)
         await self._refresh_product_rating(product)
 
-    async def mark_helpful(
-        self, review_id: UUID, user_id: UUID | None = None
-    ) -> Review:
+    async def mark_helpful(self, review_id: UUID, user_id: UUID) -> Review:
+        if user_id is None:
+            raise ValidationException("Authentication is required to vote")
         review = await self._reviews.get_by_id(review_id, for_update=True)
         if review is None or not review.is_approved:
             raise NotFoundException("Review", review_id)
 
-        # The current model has no ReviewHelpfulVote table, so per-user
-        # deduplication cannot be enforced yet.
-        review.helpful_votes += 1
-        return await self._reviews.update(review, refresh=False)
+        if await self._reviews.has_helpful_vote(review_id, user_id):
+            return review
+        try:
+            async with self._db.begin_nested():
+                await self._reviews.add_helpful_vote(review_id, user_id)
+        except IntegrityError:
+            # A concurrent request recorded the same vote and incremented the
+            # counter; reload the row so the response reflects the winner.
+            await self._db.refresh(review)
+            return review
+
+        review.helpful_votes = (review.helpful_votes or 0) + 1
+        return await self._reviews.update(review)
 
     async def moderate_review(
         self,

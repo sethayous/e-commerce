@@ -8,13 +8,29 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.models.catalog.review import Review
+from app.models.catalog.review import Review, ReviewHelpfulVote
 from app.repositories.base import BaseRepository, PageResult
 
 
 class ReviewRepository(BaseRepository[Review]):
     def __init__(self, db: AsyncSession) -> None:
         super().__init__(Review, db)
+
+    async def has_helpful_vote(self, review_id: UUID, user_id: UUID) -> bool:
+        return await self.exists(
+            [
+                ReviewHelpfulVote.review_id == review_id,
+                ReviewHelpfulVote.user_id == user_id,
+            ]
+        )
+
+    async def add_helpful_vote(
+        self, review_id: UUID, user_id: UUID
+    ) -> ReviewHelpfulVote:
+        vote = ReviewHelpfulVote(review_id=review_id, user_id=user_id)
+        self._db.add(vote)
+        await self._db.flush()
+        return vote
 
     async def get_for_user_product(
         self,

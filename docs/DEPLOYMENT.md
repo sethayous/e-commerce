@@ -277,8 +277,19 @@ Required changes:
   Alembic revision `9c4f2b7a1d68`); duplicate replays receive `200` with
   `"duplicate": true`. Alembic revision `5f8a2c4d7e91` adds
   `orders.idempotency_key` and `coupon_redemptions` for checkout idempotency and
-  per-customer coupon limits; the API entrypoint applies both migrations on
-  start when `RUN_MIGRATIONS=true`.
+  per-customer coupon limits; Alembic revision `b6d8f1a3c5e7` adds
+  `users.token_version`, `chatbot_conversations.guest_token_hash`,
+  `behavior_events.dedupe_key`, and `review_helpful_votes` (and makes chatbot
+  `session_id` unique after renaming duplicate rows). Keep the Celery `beat` and
+  `worker` services running so `expire-stale-unpaid-orders` can cancel stale
+  unpaid orders. The API entrypoint applies all migrations on start when
+  `RUN_MIGRATIONS=true`.
+- Stale unpaid-order expiry settings: `UNPAID_ORDER_EXPIRY_ENABLED=true`,
+  `UNPAID_ORDER_EXPIRY_MINUTES=60` (order age cutoff),
+  `UNPAID_ORDER_EXPIRY_BATCH_SIZE=100`, and
+  `UNPAID_ORDER_EXPIRY_INTERVAL_MINUTES=15` (beat interval). Set the enabled
+  flag to `false` to disable the task without stopping beat or worker. Expiry
+  only cancels unfulfilled unpaid orders and restores stock and coupon usage.
 - `SMTP_*` and Firebase settings if you use email or push notifications.
 - `IMAGE_PREFIX` defaults to `ghcr.io/sethayous/e-commerce`; CD overrides it
   together with `IMAGE_TAG` on every deployment. `IMAGE_TAG=latest` allows a

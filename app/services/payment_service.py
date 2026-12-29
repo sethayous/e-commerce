@@ -877,6 +877,12 @@ class PaymentService:
         locked = await self._orders.get_with_details(order.id, for_update=True)
         return locked or order
 
+    async def _record_order_purchase(self, order: Order) -> None:
+        from app.services.analytics_service import AnalyticsService
+
+        detailed = await self._orders.get_with_details(order.id) or order
+        await AnalyticsService(self._db).record_purchase(detailed)
+
     @staticmethod
     def _validate_charge_result(
         result: ChargeResult,
@@ -1091,6 +1097,8 @@ class PaymentService:
             from app.services.order_service import OrderService
 
             await OrderService(self._db).confirm_order(order.id)
+        if payment.status == PaymentStatus.SUCCEEDED:
+            await self._record_order_purchase(order)
 
         logger.info(
             "Payment initiated for order %s using %s", order.id, normalized.value
@@ -1195,6 +1203,7 @@ class PaymentService:
                 from app.services.order_service import OrderService
 
                 await OrderService(self._db).confirm_order(order.id)
+            await self._record_order_purchase(order)
             return payment
 
         if result.payment_status in {PaymentStatus.PENDING, PaymentStatus.FAILED}:

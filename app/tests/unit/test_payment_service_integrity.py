@@ -16,6 +16,8 @@ from app.api.contracts import RefundPaymentRequest
 from app.core.database.session import Base
 from app.core.exceptions.http import PaymentException, ValidationException
 from app.models import (
+    BehaviorEvent,
+    EventType,
     Inventory,
     Order,
     OrderFulfillment,
@@ -640,6 +642,8 @@ class TestCompletePaymentIntegrity:
         self, db, monkeypatch
     ):
         _vendor, _customer, variant, order = await _make_order(db)
+        order_id = order.id
+        item_id = order.items[0].id
         payment = await _add_payment(
             db,
             order,
@@ -683,6 +687,15 @@ class TestCompletePaymentIntegrity:
         inventory = await _inventory_for(db, variant.id)
         assert inventory.quantity_on_hand == 19
         assert inventory.quantity_reserved == 0
+        purchase_events = (
+            await db.execute(
+                select(BehaviorEvent).where(
+                    BehaviorEvent.event_type == EventType.PURCHASE
+                )
+            )
+        ).scalars().all()
+        assert len(purchase_events) == 1
+        assert purchase_events[0].dedupe_key == f"purchase:{order_id}:{item_id}"
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
